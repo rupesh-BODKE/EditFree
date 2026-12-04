@@ -4,19 +4,30 @@ import { createApp, createDependencies } from './modules/gateway/app.js'
 const deps = createDependencies()
 const app = createApp(deps)
 
+const recoveredJobs = deps.jobs.recoverPendingJobs()
+if (recoveredJobs > 0) {
+  console.log(`[EditFree Jobs] Resumed ${recoveredJobs} unfinished job(s)`)
+}
+
 // Run periodic D4 TTL & project expiry sweep every 10 minutes
 const sweepTimer = setInterval(() => {
-  const res = deps.lifecycle.runSweep()
-  if (res.expiredObjects > 0 || res.expiredProjects > 0) {
-    console.log(
-      `[EditFree Lifecycle] Swept ${res.expiredObjects} expired objects and ${res.expiredProjects} expired projects`,
-    )
-  }
+  void (async () => {
+    const res = deps.lifecycle.runSweep()
+    await deps.storage.flushPendingWrites?.()
+    if (res.expiredObjects > 0 || res.expiredProjects > 0) {
+      console.log(
+        `[EditFree Lifecycle] Swept ${res.expiredObjects} expired objects and ${res.expiredProjects} expired projects`,
+      )
+    }
+  })().catch((error: unknown) => {
+    console.error('[EditFree Lifecycle] Sweep failed', error)
+  })
 }, 10 * 60 * 1000)
 sweepTimer.unref()
 
 // Run an initial startup sweep
 deps.lifecycle.runSweep()
+await deps.storage.flushPendingWrites?.()
 
 const server = serve(
   {

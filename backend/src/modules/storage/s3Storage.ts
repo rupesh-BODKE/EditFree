@@ -6,13 +6,19 @@ import { presignS3Url, type S3PresignConfig } from './s3SigV4.js'
  * S3 / Cloudflare R2 ObjectStorage adapter behind the ADR-0005 seam.
  * Uses pure Node.js AWS SigV4 presigning + native fetch (0 extra dependencies).
  *
- * - Client-facing PUT/GET URLs are directly signed for the S3/R2 bucket when
- *   directPresign is enabled, or routed via the local cache proxy for instant
- *   in-process AI worker reads with asynchronous S3 replication.
+ * Local disk remains authoritative; remote writes mirror it and must be flushed
+ * before an API operation reports success. This is not a multi-instance store.
  */
 export class S3ObjectStorage extends LocalObjectStorage implements ObjectStorage {
   private readonly s3Config: S3PresignConfig
   private readonly fetchImpl: typeof fetch
+  private readonly pendingRemoteWrites = new Set<Promise<void>>()
+  private readonly remoteWriteErrors: unknown[] = []
+  private readonly failedRemoteOperations: Array<{
+    objectKey: string
+    operation: () => Promise<boolean>
+    afterSuccess?: () => void
+  }> = []
 
   constructor(
     s3Config: S3PresignConfig,
@@ -89,6 +95,49 @@ export class S3ObjectStorage extends LocalObjectStorage implements ObjectStorage
     return res.ok || res.status === 404
   }
 
+  async flushPendingWrites(): Promise<void> {
+    while (this.pendingRemoteWrites.size > 0) {
+      await Promise.all([...this.pendingRemoteWrites])
+    }
+    if (this.failedRemoteOperations.length > 0) {
+      const retries = this.failedRemoteOperations.splice(0)
+      this.remoteWriteErrors.length = 0
+      for (const retry of retries) {
+        this.trackRemoteOperation(retry.operation, retry.objectKey, retry.afterSuccess)
+      }
+      while (this.pendingRemoteWrites.size > 0) {
+        await Promise.all([...this.pendingRemoteWrites])
+      }
+    }
+    if (this.remoteWriteErrors.length > 0) {
+      const error = this.remoteWriteErrors.shift()
+      this.remoteWriteErrors.length = 0
+      throw error instanceof Error ? error : new Error('Remote object storage operation failed')
+    }
+  }
+
+  private trackRemoteOperation(
+    operation: () => Promise<boolean>,
+    objectKey: string,
+    afterSuccess?: () => void,
+  ): void {
+    let tracked: Promise<void>
+    tracked = Promise.resolve()
+      .then(operation)
+      .then((ok) => {
+        if (!ok) throw new Error(`Remote object storage operation failed for ${objectKey}`)
+        afterSuccess?.()
+      })
+      .catch((error: unknown) => {
+        this.failedRemoteOperations.push({ objectKey, operation, afterSuccess })
+        this.remoteWriteErrors.push(error)
+      })
+      .finally(() => {
+        this.pendingRemoteWrites.delete(tracked)
+      })
+    this.pendingRemoteWrites.add(tracked)
+  }
+
   override putObject(params: {
     objectKey: string
     ownerId: string
@@ -97,23 +146,21 @@ export class S3ObjectStorage extends LocalObjectStorage implements ObjectStorage
     expiresAt: string | null
   }): StoredObjectMeta {
     const meta = super.putObject(params)
-    // Fire-and-forget replication to remote S3/R2 bucket (non-blocking)
-    void this.syncPutToRemote({
+    this.trackRemoteOperation(() => this.syncPutToRemote({
       objectKey: params.objectKey,
       contentType: params.contentType,
       bytes: params.bytes,
-    }).catch(() => {
-      // Remote sync errors are non-fatal for local-cached session
-    })
+    }), params.objectKey)
     return meta
   }
 
   override deleteObject(objectKey: string): boolean {
-    const localDeleted = super.deleteObject(objectKey)
-    void this.syncDeleteFromRemote(objectKey).catch(() => {
-      // Bucket TTL lifecycle rule serves as D4 backup cleanup
-    })
-    return localDeleted
+    this.trackRemoteOperation(
+      () => this.syncDeleteFromRemote(objectKey),
+      objectKey,
+      () => super.deleteObject(objectKey),
+    )
+    return true
   }
 
   getRemoteBucketSummary(): { bucket: string; region: string; endpointHost: string; keyTag: string } {

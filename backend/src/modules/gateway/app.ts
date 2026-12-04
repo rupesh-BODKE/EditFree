@@ -137,7 +137,7 @@ export function createApp(deps: AppDependencies) {
     cors({
       origin: '*',
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowHeaders: ['Authorization', 'Content-Type'],
+      allowHeaders: ['Authorization', 'Content-Type', 'x-ops-key'],
     }),
   )
 
@@ -205,6 +205,27 @@ export function createApp(deps: AppDependencies) {
       }
     }
     return { ok: true, identity }
+  }
+
+  const requireOpsAccess = (c: Context): Response | null => {
+    const requestId = getReqId(c)
+    if (!deps.config.opsAdminKey) {
+      return sendError(c, 503, 'SERVICE_BUSY', requestId)
+    }
+    if (c.req.header('x-ops-key') !== deps.config.opsAdminKey) {
+      return sendError(c, 401, 'AUTH_INVALID', requestId)
+    }
+    return null
+  }
+
+  const flushStorageWrites = async (c: Context, requestId: string): Promise<Response | null> => {
+    try {
+      await deps.storage.flushPendingWrites?.()
+      return null
+    } catch (error) {
+      console.error('[EditFree Storage] Remote persistence failed', error)
+      return sendError(c, 500, 'INTERNAL', requestId)
+    }
   }
 
   const projectToResource = (proj: ProjectRecord, includeComposition: boolean): ProjectResource => ({
@@ -349,6 +370,8 @@ export function createApp(deps: AppDependencies) {
   // Runtime-tunable cap config endpoint (Brief §7: configurable without redeploying)
   app.patch('/v1/config/caps', async (c) => {
     const requestId = getReqId(c)
+    const opsError = requireOpsAccess(c)
+    if (opsError) return opsError
     const body = await c.req.json().catch(() => null)
     if (!body || typeof body !== 'object') {
       return sendError(c, 400, 'VALIDATION_FAILED', requestId)
@@ -448,6 +471,8 @@ export function createApp(deps: AppDependencies) {
       bytes,
       expiresAt: new Date(Date.now() + ttlMs).toISOString(),
     })
+    const storageError = await flushStorageWrites(c, getReqId(c))
+    if (storageError) return storageError
 
     return c.body(null, 200)
   })
@@ -641,6 +666,8 @@ export function createApp(deps: AppDependencies) {
       adoptedObjects.push({ role, objectKey: copied.objectKey })
       keyMap[key] = copied.objectKey
     }
+    const storageError = await flushStorageWrites(c, requestId)
+    if (storageError) return storageError
 
     // Enforce rolling ~5 project cap: retire oldest if exceeded (Brief §10 / D4 §14.2)
     const existing = deps.store.listProjectsByAccount(authRes.identity.accountId)
@@ -736,7 +763,7 @@ export function createApp(deps: AppDependencies) {
 
   // --- D6 §14: Synchronous Deletion Receipts ---
 
-  app.delete('/v1/projects/:projectId', (c) => {
+  app.delete('/v1/projects/:projectId', async (c) => {
     const requestId = getReqId(c)
     const authRes = requireIdentity(c)
     if (!authRes.ok) return authRes.response
@@ -745,18 +772,30 @@ export function createApp(deps: AppDependencies) {
       return sendError(c, 403, 'ACCOUNT_REQUIRED', requestId)
     }
 
-    const ok = deps.lifecycle.deleteProject(c.req.param('projectId'), authRes.identity.accountId)
+    let ok: boolean
+    try {
+      ok = await deps.lifecycle.deleteProject(c.req.param('projectId'), authRes.identity.accountId)
+    } catch (error) {
+      console.error('[EditFree Storage] Project deletion failed', error)
+      return sendError(c, 500, 'INTERNAL', requestId)
+    }
     if (!ok) {
       return sendError(c, 404, 'NOT_FOUND', requestId)
     }
     return c.body(null, 204)
   })
 
-  app.delete('/v1/sessions/current/content', (c) => {
+  app.delete('/v1/sessions/current/content', async (c) => {
+    const requestId = getReqId(c)
     const authRes = requireIdentity(c)
     if (!authRes.ok) return authRes.response
 
-    deps.lifecycle.deleteSessionContent(authRes.identity)
+    try {
+      await deps.lifecycle.deleteSessionContent(authRes.identity)
+    } catch (error) {
+      console.error('[EditFree Storage] Session content deletion failed', error)
+      return sendError(c, 500, 'INTERNAL', requestId)
+    }
     return c.body(null, 204)
   })
 
@@ -784,7 +823,12 @@ export function createApp(deps: AppDependencies) {
       })
     }
 
-    deps.lifecycle.deleteAccountCascade(authRes.identity)
+    try {
+      await deps.lifecycle.deleteAccountCascade(authRes.identity)
+    } catch (error) {
+      console.error('[EditFree Storage] Account deletion failed', error)
+      return sendError(c, 500, 'INTERNAL', requestId)
+    }
     return c.json({
       requestId,
       deleted: true,
@@ -864,12 +908,8 @@ export function createApp(deps: AppDependencies) {
 
   app.get('/v1/ops/dashboard', (c) => {
     const requestId = getReqId(c)
-    if (deps.config.opsAdminKey) {
-      const provided = c.req.header('x-ops-key')
-      if (!provided || provided !== deps.config.opsAdminKey) {
-        return sendError(c, 401, 'AUTH_INVALID', requestId)
-      }
-    }
+    const opsError = requireOpsAccess(c)
+    if (opsError) return opsError
 
     const identities = deps.store.listAllIdentities()
     const anonymousCount = identities.filter((i) => i.kind === 'anonymous').length

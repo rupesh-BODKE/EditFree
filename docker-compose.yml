@@ -7,7 +7,8 @@ services:
       PORT: 3000
       HOST: 0.0.0.0
       DATA_DIR: /data
-      APP_SECRET: ${APP_SECRET:-change-me-to-a-long-random-secret-in-production}
+      APP_SECRET: ${APP_SECRET:?Set a unique APP_SECRET of at least 32 characters}
+      OPS_ADMIN_KEY: ${OPS_ADMIN_KEY:?Set a unique OPS_ADMIN_KEY of at least 32 characters}
       CAP_ANONYMOUS_PER_DAY: ${CAP_ANONYMOUS_PER_DAY:-5}
       CAP_ACCOUNT_PER_DAY: ${CAP_ACCOUNT_PER_DAY:-20}
       HF_API_TOKEN: ${HF_API_TOKEN:-}

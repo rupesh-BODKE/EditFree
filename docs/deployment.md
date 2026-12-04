@@ -10,7 +10,7 @@ Set these secrets before going live (never commit `.env`):
 
 ```bash
 APP_SECRET="<64-char-random-hex>"          # Required: signs Bearer tokens & storage URLs
-OPS_ADMIN_KEY="<32-char-random-hex>"       # Protects GET /v1/ops/dashboard
+OPS_ADMIN_KEY="<32-char-random-hex>"       # Protects ops dashboard and cap changes
 CAP_ANONYMOUS_PER_DAY=5                    # Tunable live via PATCH /v1/config/caps
 CAP_ACCOUNT_PER_DAY=20
 REFERRAL_BONUS_REFERRER=3                  # Bonus edits unlocked when an invited friend runs 1st edit
@@ -65,18 +65,20 @@ Returns real-time:
 - **Growth**: referral conversions & viral K-proxy
 - **Privacy**: lifecycle deletion audit entries
 
-Adjust daily AI caps without redeploying during traffic spikes:
+Adjust daily AI caps without redeploying during traffic spikes (requires `x-ops-key`):
 
 ```bash
 curl -X PATCH https://your-domain/v1/config/caps \
+  -H "x-ops-key: $OPS_ADMIN_KEY" \
   -H "Content-Type: application/json" \
   -d '{"anonymousPerDay": 4, "accountPerDay": 15}'
 ```
 
 ---
 
-## 4. Scaling to Multi-Instance PostgreSQL & Cloudflare R2 / S3
+## 4. Storage and Multi-Instance Limits
 
-- **PostgreSQL DDL**: Apply `backend/db/schema.sql` (includes D4 PP5 `CHECK` constraints preventing embedded pixel blobs in `projects.composition`, plus indexes for idempotency, rolling 7-day expiry sweeps, and referral attribution).
-- **Cloudflare R2 / AWS S3 Pre-Signed URLs**: Use the zero-dependency SigV4 presigner in `backend/src/modules/storage/s3SigV4.ts` (`presignS3Url`) behind the `ObjectStorage` seam (`ADR-0005`). Configure bucket lifecycle rules matching `anon/` (6h TTL) and `acct/` (7-day rolling TTL).
+- The current JSON store and object storage are single-instance implementations. Keep their persistent data volume attached to the same instance; do not scale the API horizontally.
+- Configured Cloudflare R2 / S3 is currently a synchronous-checked mirror of local object storage, not a read failover or multi-instance primary. The API reports failed remote writes/deletes rather than silently treating them as successful. Keep a persistent local volume and configure bucket lifecycle rules matching `anon/` and `acct/`; do not rely on the bucket alone for restore.
+- PostgreSQL and direct client-side S3/R2 URLs are not wired into the runtime. The SQL schema and SigV4 presigner are not, by themselves, a multi-instance deployment.
 

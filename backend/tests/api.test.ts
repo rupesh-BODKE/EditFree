@@ -294,7 +294,10 @@ describe('EditFree API Contracts (D6) & AI Pipeline (D3)', () => {
   })
 
   it('supports eraseObject with a region mask, synchronous session content deletion, and runtime cap tuning', async () => {
-    const deps = createDependencies({ capAnonymousPerDay: 5, capAccountPerDay: 20 }, true)
+    const deps = createDependencies(
+      { capAnonymousPerDay: 5, capAccountPerDay: 20, opsAdminKey: 'secret-ops-key' },
+      true,
+    )
     const app = createApp(deps)
 
     const mintRes = await app.request('/v1/sessions/anonymous', {
@@ -353,9 +356,16 @@ describe('EditFree API Contracts (D6) & AI Pipeline (D3)', () => {
     expect(done.job.resultUrl).toBeTruthy()
 
     // Runtime cap tuning without redeploy (Brief §7)
-    const tuneRes = await app.request('/v1/config/caps', {
+    const deniedTuneRes = await app.request('/v1/config/caps', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ anonymousPerDay: 8 }),
+    })
+    expect(deniedTuneRes.status).toBe(401)
+
+    const tuneRes = await app.request('/v1/config/caps', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'x-ops-key': 'secret-ops-key' },
       body: JSON.stringify({ anonymousPerDay: 8 }),
     })
     expect(tuneRes.status).toBe(200)
@@ -375,9 +385,55 @@ describe('EditFree API Contracts (D6) & AI Pipeline (D3)', () => {
     expect(deps.storage.headObject(inputKey)).toBeNull()
   })
 
+  it('resumes persisted jobs that were unfinished at process restart', async () => {
+    const deps = createDependencies({}, true)
+    const app = createApp(deps)
+    const mintRes = await app.request('/v1/sessions/anonymous', { method: 'POST' })
+    const { token } = (await mintRes.json()) as { token: string }
+    const identity = deps.auth.verifyToken(token)
+    if (!identity) throw new Error('Expected newly minted identity')
+    const inputKey = deps.storage.allocateKey('anon', identity.id, 'png')
+    deps.storage.putObject({
+      objectKey: inputKey,
+      ownerId: identity.id,
+      contentType: 'image/png',
+      bytes: await makeSamplePng(),
+      expiresAt: null,
+    })
+    deps.store.saveJob({
+      jobId: 'job_recovered',
+      identityId: identity.id,
+      operation: 'removeBackground',
+      inputKey,
+      params: { output: 'cutout' },
+      idempotencyKey: 'restart-test-001',
+      requestHash: 'restart-test-hash',
+      state: 'PROCESSING',
+      progressHint: 'processing',
+      createdAt: new Date().toISOString(),
+      terminalAt: null,
+      refunded: false,
+    })
+
+    expect(deps.jobs.recoverPendingJobs()).toBe(1)
+    const result = await waitForJobTerminal(app, token, 'job_recovered')
+    expect(result.job.state).toBe('SUCCEEDED')
+  })
+
   it('sets security headers and returns D6 envelopes for unknown routes & invalid media types', async () => {
     const deps = createDependencies({}, true)
     const app = createApp(deps)
+
+    expect((await app.request('/v1/ops/dashboard')).status).toBe(503)
+    expect(
+      (
+        await app.request('/v1/config/caps', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ anonymousPerDay: 8 }),
+        })
+      ).status,
+    ).toBe(503)
 
     const health = await app.request('/health')
     expect(health.status).toBe(200)
