@@ -45,10 +45,16 @@ export function CanvasStage({
   onCancelJob,
 }: CanvasStageProps) {
   const mainCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const originalCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const frameRef = useRef<HTMLDivElement | null>(null)
   const [zoom, setZoom] = useState(1)
-  const [showOriginal, setShowOriginal] = useState(false)
+  const [compareMode, setCompareMode] = useState<'off' | 'split'>('off')
+  const [splitPercent, setSplitPercent] = useState(50)
+  const draggingSplitRef = useRef(false)
   const drawingRef = useRef(false)
   const lastPosRef = useRef<{ x: number; y: number } | null>(null)
+
+  const splitActive = compareMode === 'split' && !isEraseMode && Boolean(originalRefId)
 
   useEffect(() => {
     const canvas = mainCanvasRef.current
@@ -57,11 +63,25 @@ export function CanvasStage({
       doc,
       bitmaps,
       previewAdjustments,
-      showOriginal,
+      showOriginal: false,
       originalRefId,
       includeCheckerboard: true,
     })
-  }, [doc, bitmaps, previewAdjustments, showOriginal, originalRefId])
+  }, [doc, bitmaps, previewAdjustments, originalRefId])
+
+  useEffect(() => {
+    if (!splitActive) return
+    const origCanvas = originalCanvasRef.current
+    if (!origCanvas) return
+    renderDocumentToCanvas(origCanvas, {
+      doc,
+      bitmaps,
+      previewAdjustments: null,
+      showOriginal: true,
+      originalRefId,
+      includeCheckerboard: true,
+    })
+  }, [doc, bitmaps, originalRefId, splitActive])
 
   // Sync brush overlay dimensions to canvas document dimensions
   useEffect(() => {
@@ -127,6 +147,15 @@ export function CanvasStage({
     lastPosRef.current = null
   }
 
+  const updateSplitFromClientX = (clientX: number) => {
+    const frame = frameRef.current
+    if (!frame) return
+    const rect = frame.getBoundingClientRect()
+    if (rect.width <= 0) return
+    const pct = ((clientX - rect.left) / rect.width) * 100
+    setSplitPercent(Math.max(4, Math.min(96, pct)))
+  }
+
   return (
     <main class="canvas-stage" aria-label="Editing canvas">
       {uploadProgress !== null && uploadProgress < 1 && (
@@ -164,6 +193,7 @@ export function CanvasStage({
 
       <div class="canvas-viewport">
         <div
+          ref={frameRef}
           class="canvas-frame"
           style={{
             transform: zoom === 1 ? undefined : `scale(${zoom})`,
@@ -175,6 +205,53 @@ export function CanvasStage({
             tabIndex={0}
             aria-label={`Photo canvas ${doc.canvas.width} by ${doc.canvas.height} pixels`}
           />
+
+          {splitActive && (
+            <>
+              <canvas
+                ref={originalCanvasRef}
+                class="canvas-split-original"
+                style={{ clipPath: `inset(0 ${100 - splitPercent}% 0 0)` }}
+                aria-hidden="true"
+              />
+              <span class="split-pill split-pill-before">Before</span>
+              <span class="split-pill split-pill-after">After</span>
+              <div
+                class="split-divider"
+                style={{ left: `${splitPercent}%` }}
+                role="slider"
+                tabIndex={0}
+                aria-label="Before and after split slider"
+                aria-valuemin={4}
+                aria-valuemax={96}
+                aria-valuenow={Math.round(splitPercent)}
+                onPointerDown={(e) => {
+                  draggingSplitRef.current = true
+                  ;(e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId)
+                  updateSplitFromClientX(e.clientX)
+                }}
+                onPointerMove={(e) => {
+                  if (!draggingSplitRef.current) return
+                  updateSplitFromClientX(e.clientX)
+                }}
+                onPointerUp={() => {
+                  draggingSplitRef.current = false
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowLeft') {
+                    e.preventDefault()
+                    setSplitPercent((p) => Math.max(4, p - 5))
+                  } else if (e.key === 'ArrowRight') {
+                    e.preventDefault()
+                    setSplitPercent((p) => Math.min(96, p + 5))
+                  }
+                }}
+              >
+                <div class="split-knob" aria-hidden="true">↔</div>
+              </div>
+            </>
+          )}
+
           {isEraseMode && (
             <canvas
               ref={maskCanvasRef}
@@ -220,11 +297,12 @@ export function CanvasStage({
         <button
           type="button"
           class="btn btn-ghost btn-sm"
-          aria-pressed={showOriginal}
-          onClick={() => setShowOriginal((v) => !v)}
-          title="Compare with original image"
+          aria-pressed={splitActive}
+          disabled={isEraseMode || !originalRefId}
+          onClick={() => setCompareMode((m) => (m === 'split' ? 'off' : 'split'))}
+          title="Drag Before / After split comparison slider"
         >
-          {showOriginal ? 'Viewing Original' : 'Compare'}
+          {splitActive ? 'Exit Split' : 'Split Compare'}
         </button>
       </div>
     </main>

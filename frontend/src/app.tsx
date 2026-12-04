@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 import {
+  LANDING_INTENTS,
+  resolveLandingIntent,
+  type LandingIntent,
+} from './lib/routes.ts'
+import {
   beginCloudOp,
   clearCloudOp,
   commitOperation,
@@ -94,7 +99,14 @@ export function App() {
   const [history, setHistory] = useState<HistoryState | null>(null)
   const [bitmaps, setBitmaps] = useState<Map<string, HTMLImageElement>>(() => new Map())
   const [originalRefId, setOriginalRefId] = useState<string | null>(null)
-  const [activeTool, setActiveTool] = useState<ActiveTool>('cutout')
+  const [landingIntent, setLandingIntent] = useState<LandingIntent>(() =>
+    resolveLandingIntent(window.location.pathname),
+  )
+  const [activeTool, setActiveTool] = useState<ActiveTool>(() =>
+    resolveLandingIntent(window.location.pathname).defaultTool,
+  )
+  const [batchFiles, setBatchFiles] = useState<File[]>([])
+  const [batchIndex, setBatchIndex] = useState(0)
   const [previewAdjustments, setPreviewAdjustments] = useState<Partial<Adjustments> | null>(null)
   const [brushSize, setBrushSize] = useState(32)
   const [hasMaskStrokes, setHasMaskStrokes] = useState(false)
@@ -281,7 +293,7 @@ export function App() {
         setBitmaps(nextBitmaps)
         setOriginalRefId(refId)
         setHistory(createHistory(doc))
-        setActiveTool('cutout')
+        setActiveTool(landingIntent.defaultTool)
         apiClient.sendTelemetry('image_loaded', { width: pre.width, height: pre.height })
 
         // Background pre-upload to storage slot so AI tools are instant when clicked
@@ -307,8 +319,74 @@ export function App() {
         pushToast('Could not read that image file. Try PNG, JPEG, or WebP.', 'error')
       }
     },
-    [clearMaskCanvas, pushToast, uploadBlobToServer],
+    [clearMaskCanvas, landingIntent.defaultTool, pushToast, uploadBlobToServer],
   )
+
+  const handleOpenFiles = useCallback(
+    async (files: FileList | File[]) => {
+      const images = Array.from(files).filter((f) => f.type.startsWith('image/'))
+      if (images.length === 0) {
+        pushToast('Please choose PNG, JPEG, or WebP image files.', 'error')
+        return
+      }
+      if (images.length > 1) {
+        setBatchFiles(images)
+        setBatchIndex(0)
+        pushToast(`Queued ${images.length} photos — edit & switch cleanly from the top bar.`, 'default')
+      } else {
+        setBatchFiles([])
+        setBatchIndex(0)
+      }
+      await handleOpenFile(images[0])
+    },
+    [handleOpenFile, pushToast],
+  )
+
+  const navigateLandingIntent = useCallback((intent: LandingIntent) => {
+    setLandingIntent(intent)
+    setActiveTool(intent.defaultTool)
+    if (window.location.pathname !== intent.path) {
+      window.history.pushState({}, '', intent.path)
+    }
+  }, [])
+
+  // Keep <title> and meta description in sync with active SEO landing route
+  useEffect(() => {
+    document.title = landingIntent.title
+    const metaDesc = document.querySelector('meta[name="description"]')
+    if (metaDesc) metaDesc.setAttribute('content', landingIntent.description)
+  }, [landingIntent])
+
+  useEffect(() => {
+    const onPopState = () => {
+      const next = resolveLandingIntent(window.location.pathname)
+      setLandingIntent(next)
+      setActiveTool(next.defaultTool)
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+
+  // Instant Ctrl/Cmd+V clipboard image paste (works on landing & editor)
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items
+      if (!items) return
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type.startsWith('image/')) {
+          const pasted = items[i].getAsFile()
+          if (pasted) {
+            e.preventDefault()
+            void handleOpenFiles([pasted])
+            pushToast('Pasted image from clipboard!', 'success')
+          }
+          break
+        }
+      }
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [handleOpenFiles, pushToast])
 
   const handleLoadSample = useCallback(
     async (presetId: string) => {
@@ -863,15 +941,16 @@ export function App() {
 
   return (
     <div class="shell">
-      {/* Hidden file picker */}
+      {/* Hidden file picker (supports single or multi-photo batch queue) */}
       <input
         ref={fileInputRef}
         type="file"
+        multiple
         accept="image/png,image/jpeg,image/webp"
         style={{ display: 'none' }}
         onChange={(e) => {
-          const file = (e.currentTarget as HTMLInputElement).files?.[0]
-          if (file) void handleOpenFile(file)
+          const files = (e.currentTarget as HTMLInputElement).files
+          if (files && files.length > 0) void handleOpenFiles(files)
           ;(e.currentTarget as HTMLInputElement).value = ''
         }}
       />
@@ -922,6 +1001,41 @@ export function App() {
               >
                 <IconRedo size={16} />
               </button>
+              {batchFiles.length > 1 && (
+                <div class="batch-strip tabular" aria-label="Batch photo queue">
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    style={{ minHeight: '26px', padding: '0 6px' }}
+                    disabled={batchIndex <= 0}
+                    onClick={() => {
+                      const nextIdx = batchIndex - 1
+                      setBatchIndex(nextIdx)
+                      void handleOpenFile(batchFiles[nextIdx])
+                    }}
+                    aria-label="Previous queued photo"
+                  >
+                    ‹
+                  </button>
+                  <span>
+                    {batchIndex + 1}/{batchFiles.length}
+                  </span>
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-sm"
+                    style={{ minHeight: '26px', padding: '0 6px' }}
+                    disabled={batchIndex >= batchFiles.length - 1}
+                    onClick={() => {
+                      const nextIdx = batchIndex + 1
+                      setBatchIndex(nextIdx)
+                      void handleOpenFile(batchFiles[nextIdx])
+                    }}
+                    aria-label="Next queued photo"
+                  >
+                    ›
+                  </button>
+                </div>
+              )}
             </>
           )}
         </div>
@@ -1004,11 +1118,8 @@ export function App() {
             )}
 
             <div class="landing-hero">
-              <h1>Professional AI photo editing that flies on any device.</h1>
-              <p>
-                Instant AI background removal, object eraser, auto-enhance, and one-tap YouTube &
-                Instagram export sizes. Zero install, zero watermark.
-              </p>
+              <h1>{landingIntent.headline}</h1>
+              <p>{landingIntent.subheadline}</p>
             </div>
 
             <div
@@ -1022,8 +1133,8 @@ export function App() {
               onDrop={(e) => {
                 e.preventDefault()
                 setDraggingFile(false)
-                const file = e.dataTransfer?.files?.[0]
-                if (file) void handleOpenFile(file)
+                const files = e.dataTransfer?.files
+                if (files && files.length > 0) void handleOpenFiles(files)
               }}
             >
               <div class="dropzone-icon">
@@ -1034,10 +1145,10 @@ export function App() {
                 class="btn btn-primary"
                 onClick={() => fileInputRef.current?.click()}
               >
-                Upload Photo to Start Editing
+                {landingIntent.ctaLabel}
               </button>
               <div class="dropzone-hint">
-                Or drag & drop PNG, JPEG, WebP (up to 15 MB) · No sign-up required
+                Drag & drop 1 or multiple PNG, JPEG, WebP files — or press Ctrl+V to paste directly
               </div>
             </div>
 
@@ -1057,6 +1168,23 @@ export function App() {
                 ))}
               </div>
             </div>
+
+            <nav class="seo-nav-strip" aria-label="Specialized free photo tools">
+              {LANDING_INTENTS.map((intent) => (
+                <a
+                  key={intent.path}
+                  href={intent.path}
+                  class="seo-nav-link"
+                  aria-current={landingIntent.path === intent.path ? 'page' : undefined}
+                  onClick={(e) => {
+                    e.preventDefault()
+                    navigateLandingIntent(intent)
+                  }}
+                >
+                  {intent.navLabel}
+                </a>
+              ))}
+            </nav>
 
             <div class="trust-bar">
               <span class="trust-item">5 free AI edits/day anonymous · 20/day free account</span>
