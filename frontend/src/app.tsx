@@ -28,6 +28,7 @@ import type {
   AiOperation,
   ProjectResource,
   QuotaResource,
+  ReferralStatsResource,
   SessionResource,
 } from './services/api/types.ts'
 import { fetchBytesAsBlob, uploadBytesWithProgress } from './services/bytes/index.ts'
@@ -59,6 +60,7 @@ import {
   IconExport,
   IconHistory,
   IconRedo,
+  IconText,
   IconTrash,
   IconUndo,
   IconUpload,
@@ -105,11 +107,13 @@ export function App() {
   const [draggingFile, setDraggingFile] = useState(false)
   const [projects, setProjects] = useState<ProjectResource[]>([])
   const [loadingProjects, setLoadingProjects] = useState(false)
+  const [referralStats, setReferralStats] = useState<ReferralStatsResource | null>(null)
   const [recoveryCandidate, setRecoveryCandidate] = useState<RecoverySnapshot | null>(null)
   const [toasts, setToasts] = useState<ToastItem[]>([])
 
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const maskCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const pendingRefCodeRef = useRef<string | undefined>(undefined)
   const blobCacheRef = useRef<Map<string, { blob: Blob; contentType: 'image/png' | 'image/jpeg' | 'image/webp' }>>(
     new Map(),
   )
@@ -123,8 +127,18 @@ export function App() {
     }, 3800)
   }, [])
 
-  // Bootstrap anonymous or existing session on mount (D6 §10)
+  // Bootstrap anonymous or existing session on mount (D6 §10 + Phase 2 ?ref=CODE attribution)
   const bootstrapSession = useCallback(async () => {
+    const params = new URLSearchParams(window.location.search)
+    const refParam = params.get('ref')?.trim()
+    if (refParam && /^EF[0-9A-Za-z]{4,12}$/i.test(refParam)) {
+      pendingRefCodeRef.current = refParam.toUpperCase()
+      // Clean ?ref= from address bar without reload
+      params.delete('ref')
+      const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}${window.location.hash}`
+      window.history.replaceState({}, '', cleanUrl)
+    }
+
     const savedToken = loadStoredToken()
     if (savedToken) {
       apiClient.setToken(savedToken)
@@ -135,14 +149,20 @@ export function App() {
         return
       }
     }
-    const minted = await apiClient.mintAnonymous()
+    const minted = await apiClient.mintAnonymous(pendingRefCodeRef.current)
     if (minted.ok) {
       apiClient.setToken(minted.data.token)
       saveStoredToken(minted.data.token)
       setSession(minted.data.session)
       setQuota(minted.data.quota)
+      if ((minted.data.quota.bonusEditsToday ?? 0) > 0) {
+        pushToast(
+          `Welcome! Invite bonus unlocked: +${minted.data.quota.bonusEditsToday} extra AI edits today.`,
+          'success',
+        )
+      }
     }
-  }, [])
+  }, [pushToast])
 
   useEffect(() => {
     void bootstrapSession()
@@ -554,6 +574,12 @@ export function App() {
 
         setLastExportFilename(res.filename)
         setOpenDialog('share')
+        void apiClient.getReferralStats().then((r) => {
+          if (r.ok) {
+            setReferralStats(r.data.referral)
+            setQuota(r.data.quota)
+          }
+        })
         apiClient.sendTelemetry('export_completed', {
           preset: preset.id,
           format,
@@ -562,6 +588,35 @@ export function App() {
         })
       } catch {
         pushToast('Export failed. Please try again.', 'error')
+      } finally {
+        setExporting(false)
+      }
+    },
+    [bitmaps, history, pushToast],
+  )
+
+  const handleCopyExportToClipboard = useCallback(
+    async (preset: ExportPreset) => {
+      if (!history) return
+      if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
+        pushToast('Clipboard image copy is not supported in this browser — use Download.', 'error')
+        return
+      }
+      setExporting(true)
+      try {
+        const res = await exportDocument({
+          doc: history.current,
+          bitmaps,
+          preset,
+          format: 'image/png',
+          quality: 1,
+        })
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': res.blob })])
+        setOpenDialog(null)
+        pushToast(`Copied ${res.width}×${res.height} PNG to clipboard!`, 'success')
+        apiClient.sendTelemetry('export_copied_clipboard', { preset: preset.id })
+      } catch {
+        pushToast('Could not write image to clipboard. Try Download instead.', 'error')
       } finally {
         setExporting(false)
       }
@@ -695,7 +750,12 @@ export function App() {
 
   const handleAuth = useCallback(
     async (email: string, password: string, mode: 'signup' | 'signin'): Promise<string | null> => {
-      const res = await apiClient.authenticateAccount({ email, credential: password, mode })
+      const res = await apiClient.authenticateAccount({
+        email,
+        credential: password,
+        mode,
+        referredBy: pendingRefCodeRef.current,
+      })
       if (!res.ok) {
         if (res.error.code === 'CONFLICT') return 'An account with this email already exists. Try Sign In.'
         if (res.error.code === 'AUTH_INVALID') return 'Invalid email or password.'
@@ -788,6 +848,7 @@ export function App() {
           else if (e.key === '3') setActiveTool('enhance')
           else if (e.key === '4') setActiveTool('crop')
           else if (e.key === '5') setActiveTool('adjust')
+          else if (e.key === '6') setActiveTool('text')
         }
       }
     }
@@ -1016,6 +1077,7 @@ export function App() {
                   ['enhance', 'Enhance', IconEnhance, '3'],
                   ['crop', 'Crop', IconCrop, '4'],
                   ['adjust', 'Adjust', IconAdjust, '5'],
+                  ['text', 'Text', IconText, '6'],
                 ] as const
               ).map(([id, label, Icon, key]) => (
                 <button
@@ -1119,12 +1181,15 @@ export function App() {
           exporting={exporting}
           onClose={() => setOpenDialog(null)}
           onExport={(preset, format, quality) => void handleExport(preset, format, quality)}
+          onCopyToClipboard={(preset) => void handleCopyExportToClipboard(preset)}
         />
       )}
 
       {openDialog === 'share' && (
         <ShareDialog
           filename={lastExportFilename}
+          referralCode={session?.referralCode}
+          referralStats={referralStats}
           onClose={() => setOpenDialog(null)}
           onCopyReferral={() => {
             apiClient.sendTelemetry('share_referral_copied')

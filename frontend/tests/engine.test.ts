@@ -181,5 +181,44 @@ describe('Canvas Resize, Crop, Background & Platform Export Presets', () => {
     expect(byId['linkedin-banner']?.width).toBe(1584)
     expect(byId['linkedin-banner']?.height).toBe(396)
   })
+
+  it('supports undoable thumbnail text overlays and clears blank text cleanly', () => {
+    const doc0 = createDocument({ name: 'YT Thumb', initialRef: baseRef })
+    let hist = createHistory(doc0)
+
+    hist = commitOperation(hist, {
+      type: 'setTextOverlay',
+      overlay: {
+        text: '50% OFF TODAY',
+        position: 'bottom',
+        color: '#FACC15',
+        strokeColor: '#0F172A',
+        size: 'lg',
+        uppercase: true,
+      },
+    })
+    expect(hist.current.textOverlay?.text).toBe('50% OFF TODAY')
+    expect(hist.current.textOverlay?.color).toBe('#FACC15')
+
+    hist = undoHistory(hist)
+    expect(hist.current.textOverlay).toBeUndefined()
+
+    hist = redoHistory(hist)
+    expect(hist.current.textOverlay?.text).toBe('50% OFF TODAY')
+
+    // Whitespace-only overlay clears cleanly to null
+    hist = commitOperation(hist, {
+      type: 'setTextOverlay',
+      overlay: {
+        text: '   ',
+        position: 'top',
+        color: '#FFFFFF',
+        strokeColor: null,
+        size: 'md',
+        uppercase: false,
+      },
+    })
+    expect(hist.current.textOverlay).toBeNull()
+  })
 })
 

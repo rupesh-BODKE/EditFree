@@ -10,6 +10,16 @@ import type { DataStore, IdentityRecord, JobRecord } from '../store/index.js'
 import type { ObjectStorage } from '../storage/index.js'
 
 const IDEMPOTENCY_WINDOW_MS = 24 * 60 * 60 * 1000
+const MAX_CACHE_ENTRIES = 64
+const MAX_CACHE_BYTES_PER_ENTRY = 4 * 1024 * 1024
+
+interface CachedAiResult {
+  bytes: Buffer
+  contentType: string
+  width: number
+  height: number
+  cachedAt: number
+}
 
 export type SubmitJobResult =
   | { ok: true; job: JobRecord; deduplicated: boolean }
@@ -20,23 +30,83 @@ export class JobOrchestrator {
   private readonly storage: ObjectStorage
   private readonly pipeline: AiPipeline
   private readonly config: RuntimeConfig
+  private readonly onJobSucceeded?: (identity: IdentityRecord) => void
   private readonly activeControllers = new Map<string, AbortController>()
+  private readonly resultCache = new Map<string, CachedAiResult>()
+  private cacheHits = 0
+  private cacheMisses = 0
 
   constructor(
     store: DataStore,
     storage: ObjectStorage,
     pipeline: AiPipeline,
     config: RuntimeConfig,
+    onJobSucceeded?: (identity: IdentityRecord) => void,
   ) {
     this.store = store
     this.storage = storage
     this.pipeline = pipeline
     this.config = config
+    this.onJobSucceeded = onJobSucceeded
+  }
+
+  getCacheStats(): { entries: number; hits: number; misses: number; hitRate: number } {
+    const total = this.cacheHits + this.cacheMisses
+    return {
+      entries: this.resultCache.size,
+      hits: this.cacheHits,
+      misses: this.cacheMisses,
+      hitRate: total > 0 ? Number((this.cacheHits / total).toFixed(4)) : 0,
+    }
   }
 
   private hashRequest(operation: AiOperation, inputKey: string, params: Record<string, unknown>): string {
     const canonical = JSON.stringify({ operation, inputKey, params })
     return crypto.createHash('sha256').update(canonical).digest('hex')
+  }
+
+  private buildContentCacheKey(
+    operation: AiOperation,
+    imageBytes: Buffer,
+    regionMaskBytes: Buffer | undefined,
+    params: Record<string, unknown>,
+  ): string {
+    const hash = crypto.createHash('sha256')
+    hash.update(operation)
+    hash.update('|')
+    hash.update(imageBytes)
+    if (regionMaskBytes) {
+      hash.update('|mask|')
+      hash.update(regionMaskBytes)
+    }
+    // Exclude storage-key fields like regionKey so identical pixel inputs always hit cache
+    const normalizedParams: Record<string, unknown> = {}
+    for (const key of Object.keys(params).sort()) {
+      if (key !== 'regionKey') normalizedParams[key] = params[key]
+    }
+    hash.update('|params|')
+    hash.update(JSON.stringify(normalizedParams))
+    return hash.digest('hex')
+  }
+
+  private putCache(key: string, entry: CachedAiResult): void {
+    if (entry.bytes.byteLength > MAX_CACHE_BYTES_PER_ENTRY) return
+    if (this.resultCache.has(key)) {
+      this.resultCache.delete(key)
+    } else if (this.resultCache.size >= MAX_CACHE_ENTRIES) {
+      const oldestKey = this.resultCache.keys().next().value
+      if (oldestKey) this.resultCache.delete(oldestKey)
+    }
+    this.resultCache.set(key, entry)
+  }
+
+  private getCache(key: string): CachedAiResult | undefined {
+    const hit = this.resultCache.get(key)
+    if (!hit) return undefined
+    // Refresh LRU order
+    this.resultCache.delete(key)
+    this.resultCache.set(key, hit)
+    return hit
   }
 
   submit(params: {
@@ -79,11 +149,12 @@ export class JobOrchestrator {
       }
     }
 
-    // Atomic quota check-and-consume (D3 R3 / D4 §12)
+    // Atomic quota check-and-consume including any referral bonus edits (D3 R3 / D4 §12)
     const caps = this.store.getCapConfig()
-    const cap = identity.kind === 'account' ? caps.accountPerDay : caps.anonymousPerDay
+    const baseCap = identity.kind === 'account' ? caps.accountPerDay : caps.anonymousPerDay
     const { dayKey } = getIstWindow()
-    const consumed = this.store.tryConsumeQuota(identity.id, dayKey, cap)
+    const effectiveCap = baseCap + this.store.getBonusQuotaToday(identity.id, dayKey)
+    const consumed = this.store.tryConsumeQuota(identity.id, dayKey, effectiveCap)
     if (!consumed.allowed) {
       return { ok: false, code: 'QUOTA_EXCEEDED' }
     }
@@ -143,15 +214,52 @@ export class JobOrchestrator {
         latest.progressHint = 'processing'
         this.store.saveJob(latest)
 
-        const result = await this.pipeline.execute(
-          {
-            operation: latest.operation,
-            imageBytes: inputObj.bytes,
-            regionMaskBytes,
-            params: latest.params,
-          },
-          controller.signal,
+        // Check SHA-256 content-addressed cache before invoking external/local AI inference
+        const cacheKey = this.buildContentCacheKey(
+          latest.operation,
+          inputObj.bytes,
+          regionMaskBytes,
+          latest.params,
         )
+        const cached = this.getCache(cacheKey)
+
+        let outBytes: Buffer
+        let outContentType: string
+        let providerId: string
+        let estimatedCostUsd: number
+        let inferenceMs: number
+
+        if (cached) {
+          this.cacheHits += 1
+          outBytes = cached.bytes
+          outContentType = cached.contentType
+          providerId = 'editfree-cache'
+          estimatedCostUsd = 0
+          inferenceMs = 0
+        } else {
+          this.cacheMisses += 1
+          const result = await this.pipeline.execute(
+            {
+              operation: latest.operation,
+              imageBytes: inputObj.bytes,
+              regionMaskBytes,
+              params: latest.params,
+            },
+            controller.signal,
+          )
+          outBytes = result.output.bytes
+          outContentType = result.output.contentType
+          providerId = result.providerId
+          estimatedCostUsd = result.output.estimatedCostUsd
+          inferenceMs = result.segmentTimings.inferenceMs
+          this.putCache(cacheKey, {
+            bytes: outBytes,
+            contentType: outContentType,
+            width: result.output.width,
+            height: result.output.height,
+            cachedAt: Date.now(),
+          })
+        }
 
         // Check cancellation race before committing result
         const postCheck = this.store.getJob(job.jobId)
@@ -170,8 +278,8 @@ export class JobOrchestrator {
         this.storage.putObject({
           objectKey: resultKey,
           ownerId: identity.id,
-          contentType: result.output.contentType,
-          bytes: result.output.bytes,
+          contentType: outContentType,
+          bytes: outBytes,
           expiresAt: new Date(Date.now() + ttlMs).toISOString(),
         })
         const resultWriteMs = Date.now() - writeStart
@@ -179,10 +287,10 @@ export class JobOrchestrator {
         postCheck.state = 'SUCCEEDED'
         postCheck.progressHint = undefined
         postCheck.resultKey = resultKey
-        postCheck.providerTag = result.providerId
+        postCheck.providerTag = providerId
         postCheck.segmentTimings = {
           inputFetchMs,
-          inferenceMs: result.segmentTimings.inferenceMs,
+          inferenceMs,
           resultWriteMs,
           totalMs: Date.now() - startTotal,
         }
@@ -193,12 +301,18 @@ export class JobOrchestrator {
           id: `cost_${crypto.randomBytes(8).toString('hex')}`,
           jobId: postCheck.jobId,
           operation: postCheck.operation,
-          provider: result.providerId,
-          estimatedCostUsd: result.output.estimatedCostUsd,
+          provider: providerId,
+          estimatedCostUsd,
           durationMs: Date.now() - startTotal,
           outcome: 'SUCCEEDED',
           timestamp: postCheck.terminalAt,
         })
+
+        // Unlock referrer bonus on referred visitor's first completed edit
+        if (this.onJobSucceeded) {
+          const freshIdentity = this.store.getIdentity(identity.id)
+          if (freshIdentity) this.onJobSucceeded(freshIdentity)
+        }
       } catch (err) {
         const current = this.store.getJob(job.jobId)
         if (!current || current.state === 'CANCELLED' || controller.signal.aborted) return
@@ -250,7 +364,6 @@ export class JobOrchestrator {
       return { ok: false, code: 'NOT_FOUND' }
     }
 
-    // Safe-repeat on already cancelled job (D6 §12.4)
     if (job.state === 'CANCELLED') {
       return { ok: true, job }
     }

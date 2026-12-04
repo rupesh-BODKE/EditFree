@@ -6,6 +6,7 @@ import type {
   JobResource,
   ProjectResource,
   QuotaResource,
+  ReferralStatsResource,
   SessionResource,
   UploadSlotResponse,
 } from './types.ts'
@@ -142,10 +143,13 @@ export class ApiClient {
     }
   }
 
-  mintAnonymous(): Promise<
+  mintAnonymous(referredBy?: string): Promise<
     ApiResult<{ token: string; session: SessionResource; quota: QuotaResource }>
   > {
-    return this.request('/v1/sessions/anonymous', { method: 'POST', body: {} })
+    return this.request('/v1/sessions/anonymous', {
+      method: 'POST',
+      body: referredBy ? { referredBy } : {},
+    })
   }
 
   getCurrentSession(): Promise<
@@ -158,6 +162,7 @@ export class ApiClient {
     email: string
     credential: string
     mode: 'signup' | 'signin' | 'auto'
+    referredBy?: string
   }): Promise<
     ApiResult<{
       token: string
@@ -173,8 +178,15 @@ export class ApiClient {
         email: params.email,
         credential: params.credential,
         mode: params.mode,
+        ...(params.referredBy ? { referredBy: params.referredBy } : {}),
       },
     })
+  }
+
+  getReferralStats(): Promise<
+    ApiResult<{ referral: ReferralStatsResource; quota: QuotaResource }>
+  > {
+    return this.request('/v1/referrals/stats')
   }
 
   getQuota(): Promise<ApiResult<{ quota: QuotaResource }>> {

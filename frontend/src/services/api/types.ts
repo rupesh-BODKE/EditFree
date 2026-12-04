@@ -34,6 +34,7 @@ export type ErrorCode =
 export interface SessionResource {
   identityKind: IdentityKind
   accountEmail?: string
+  referralCode?: string
   createdAt: string
 }
 
@@ -41,10 +42,21 @@ export interface QuotaResource {
   capPerDay: number
   consumedToday: number
   remainingToday: number
+  bonusEditsToday?: number
   resetsAt: string
   resetsAtLocal: 'midnight IST'
   identityKind: IdentityKind
   upgradeCapPerDay?: number
+}
+
+export interface ReferralStatsResource {
+  referralCode: string
+  sharePath: string
+  convertedCount: number
+  bonusEditsToday: number
+  maxDailyBonus: number
+  referrerReward: number
+  inviteeReward: number
 }
 
 export interface ApiError {

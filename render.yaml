@@ -1,0 +1,39 @@
+# Render Blueprint — One-click deployment for EditFree API + Static Studio Frontend
+services:
+  - type: web
+    name: editfree-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    region: singapore
+    plan: starter
+    healthCheckPath: /health
+    disk:
+      name: editfree-data
+      mountPath: /data
+      sizeGB: 2
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "3000"
+      - key: HOST
+        value: 0.0.0.0
+      - key: DATA_DIR
+        value: /data
+      - key: APP_SECRET
+        generateValue: true
+      - key: OPS_ADMIN_KEY
+        generateValue: true
+      - key: CAP_ANONYMOUS_PER_DAY
+        value: "5"
+      - key: CAP_ACCOUNT_PER_DAY
+        value: "20"
+
+  - type: web
+    name: editfree-web
+    runtime: docker
+    dockerfilePath: ./frontend/Dockerfile
+    dockerContext: ./frontend
+    region: singapore
+    plan: free

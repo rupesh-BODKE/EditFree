@@ -1,4 +1,4 @@
-import type { Adjustments, CanvasBackground, EditDocument } from '../../engine/index.ts'
+import type { Adjustments, CanvasBackground, EditDocument, TextOverlay } from '../../engine/index.ts'
 
 export interface RenderOptions {
   doc: EditDocument
@@ -63,6 +63,71 @@ function drawBackground(
   grad.addColorStop(1, bg.to)
   ctx.fillStyle = grad
   ctx.fillRect(0, 0, width, height)
+}
+
+function drawTextOverlay(
+  ctx: CanvasRenderingContext2D,
+  overlay: TextOverlay,
+  width: number,
+  height: number,
+): void {
+  const rawText = overlay.uppercase ? overlay.text.toUpperCase() : overlay.text
+  const trimmed = rawText.trim()
+  if (!trimmed) return
+
+  const baseMin = Math.min(width, height)
+  const scaleFactor = overlay.size === 'lg' ? 0.115 : overlay.size === 'md' ? 0.085 : 0.058
+  const fontSize = Math.max(20, Math.round(baseMin * scaleFactor))
+  const lineHeight = Math.round(fontSize * 1.16)
+  const maxWidth = width * 0.86
+
+  ctx.save()
+  ctx.font = `900 ${fontSize}px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.lineJoin = 'round'
+
+  // Simple word wrapping for multi-word YouTube / Instagram headlines
+  const words = trimmed.split(/\s+/)
+  const lines: string[] = []
+  let current = ''
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word
+    if (ctx.measureText(candidate).width <= maxWidth || !current) {
+      current = candidate
+    } else {
+      lines.push(current)
+      current = word
+    }
+  }
+  if (current) lines.push(current)
+
+  const totalH = lines.length * lineHeight
+  let startY: number
+  if (overlay.position === 'top') {
+    startY = Math.max(lineHeight * 0.8, height * 0.12)
+  } else if (overlay.position === 'bottom') {
+    startY = height - totalH + lineHeight * 0.5 - Math.max(lineHeight * 0.4, height * 0.08)
+  } else {
+    startY = height / 2 - totalH / 2 + lineHeight / 2
+  }
+
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)'
+  ctx.shadowBlur = Math.max(6, Math.round(fontSize * 0.18))
+  ctx.shadowOffsetY = Math.max(2, Math.round(fontSize * 0.06))
+
+  for (let i = 0; i < lines.length; i++) {
+    const y = startY + i * lineHeight
+    if (overlay.strokeColor) {
+      ctx.strokeStyle = overlay.strokeColor
+      ctx.lineWidth = Math.max(4, Math.round(fontSize * 0.14))
+      ctx.strokeText(lines[i], width / 2, y)
+    }
+    ctx.fillStyle = overlay.color
+    ctx.fillText(lines[i], width / 2, y)
+  }
+
+  ctx.restore()
 }
 
 /**
@@ -143,6 +208,10 @@ export function renderDocumentToCanvas(
     ctx.scale(node.transform.flipX ? -1 : 1, node.transform.flipY ? -1 : 1)
     ctx.drawImage(img, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH)
     ctx.restore()
+  }
+
+  if (doc.textOverlay && doc.textOverlay.text.trim().length > 0) {
+    drawTextOverlay(ctx, doc.textOverlay, width, height)
   }
 
   ctx.restore()

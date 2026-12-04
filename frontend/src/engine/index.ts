@@ -13,6 +13,7 @@ export type {
   MaskedNode,
   ObjectRef,
   PendingCloudOp,
+  TextOverlay,
   Transform,
 } from './document/types.ts'
 

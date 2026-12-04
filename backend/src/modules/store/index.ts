@@ -12,8 +12,19 @@ export interface IdentityRecord {
   id: string
   kind: IdentityKind
   accountId?: string
+  referralCode?: string
+  referredByIdentityId?: string
+  referralRewardClaimed?: boolean
   createdAt: string
   lastSeenAt: string
+}
+
+export interface ReferralConversionRecord {
+  id: string
+  referrerIdentityId: string
+  inviteeIdentityId: string
+  bonusGranted: number
+  timestamp: string
 }
 
 export interface AccountRecord {
@@ -27,6 +38,7 @@ export interface UsageCounterRecord {
   identityId: string
   dayKey: string
   consumed: number
+  bonusEdits?: number
   updatedAt: string
 }
 
@@ -107,10 +119,13 @@ export interface StoreSnapshot {
   lifecycleAudit: LifecycleAuditRecord[]
   costLedger: CostLedgerRecord[]
   telemetryEvents: TelemetryEventRecord[]
+  referrals: ReferralConversionRecord[]
 }
 
 export interface DataStore {
   getIdentity(id: string): IdentityRecord | undefined
+  findIdentityByReferralCode(code: string): IdentityRecord | undefined
+  listAllIdentities(): IdentityRecord[]
   saveIdentity(identity: IdentityRecord): void
   deleteIdentity(id: string): void
 
@@ -123,6 +138,8 @@ export interface DataStore {
   updateCapConfig(update: Partial<Pick<CapConfigRecord, 'anonymousPerDay' | 'accountPerDay'>>): CapConfigRecord
 
   getConsumedToday(identityId: string, dayKey: string): number
+  getBonusQuotaToday(identityId: string, dayKey: string): number
+  grantBonusQuota(identityId: string, dayKey: string, amount: number, maxDailyBonus: number): number
   tryConsumeQuota(identityId: string, dayKey: string, cap: number): { allowed: boolean; consumed: number }
   refundQuota(identityId: string, dayKey: string): number
   transferQuotaUsage(fromIdentityId: string, toIdentityId: string, dayKey: string): void
@@ -131,6 +148,7 @@ export interface DataStore {
   getJob(jobId: string): JobRecord | undefined
   findJobByIdempotencyKey(identityId: string, idempotencyKey: string, windowMs: number): JobRecord | undefined
   listJobsByIdentity(identityId: string): JobRecord[]
+  listAllJobs(): JobRecord[]
   saveJob(job: JobRecord): void
 
   getProject(projectId: string): ProjectRecord | undefined
@@ -139,6 +157,10 @@ export interface DataStore {
   saveProject(project: ProjectRecord): void
   deleteProject(projectId: string): boolean
   deleteProjectsByAccount(accountId: string): ProjectRecord[]
+
+  recordReferralConversion(entry: ReferralConversionRecord): void
+  countReferralsByReferrer(referrerIdentityId: string): number
+  listAllReferrals(): ReferralConversionRecord[]
 
   recordAudit(entry: LifecycleAuditRecord): void
   listAudit(limit?: number): LifecycleAuditRecord[]
@@ -175,6 +197,7 @@ export class LocalDataStore implements DataStore {
       lifecycleAudit: [],
       costLedger: [],
       telemetryEvents: [],
+      referrals: [],
     }
     this.loadFromDisk()
   }
@@ -189,6 +212,7 @@ export class LocalDataStore implements DataStore {
           ...this.state,
           ...parsed,
           capConfig: parsed.capConfig || this.state.capConfig,
+          referrals: Array.isArray(parsed.referrals) ? parsed.referrals : [],
         }
       }
     } catch {
@@ -206,6 +230,18 @@ export class LocalDataStore implements DataStore {
 
   getIdentity(id: string): IdentityRecord | undefined {
     return this.state.identities[id]
+  }
+
+  findIdentityByReferralCode(code: string): IdentityRecord | undefined {
+    const normalized = code.trim().toUpperCase()
+    if (!normalized) return undefined
+    return Object.values(this.state.identities).find(
+      (ident) => ident.referralCode?.toUpperCase() === normalized,
+    )
+  }
+
+  listAllIdentities(): IdentityRecord[] {
+    return Object.values(this.state.identities)
   }
 
   saveIdentity(identity: IdentityRecord): void {
@@ -268,9 +304,33 @@ export class LocalDataStore implements DataStore {
     return this.state.usageCounters[this.counterKey(identityId, dayKey)]?.consumed ?? 0
   }
 
+  getBonusQuotaToday(identityId: string, dayKey: string): number {
+    return this.state.usageCounters[this.counterKey(identityId, dayKey)]?.bonusEdits ?? 0
+  }
+
+  grantBonusQuota(identityId: string, dayKey: string, amount: number, maxDailyBonus: number): number {
+    if (amount <= 0) return 0
+    const key = this.counterKey(identityId, dayKey)
+    const existing = this.state.usageCounters[key]
+    const currentBonus = existing?.bonusEdits ?? 0
+    const nextBonus = Math.min(maxDailyBonus, currentBonus + amount)
+    const granted = Math.max(0, nextBonus - currentBonus)
+    if (granted === 0) return 0
+    this.state.usageCounters[key] = {
+      identityId,
+      dayKey,
+      consumed: existing?.consumed ?? 0,
+      bonusEdits: nextBonus,
+      updatedAt: new Date().toISOString(),
+    }
+    this.persist()
+    return granted
+  }
+
   tryConsumeQuota(identityId: string, dayKey: string, cap: number): { allowed: boolean; consumed: number } {
     const key = this.counterKey(identityId, dayKey)
-    const current = this.state.usageCounters[key]?.consumed ?? 0
+    const existing = this.state.usageCounters[key]
+    const current = existing?.consumed ?? 0
     if (current >= cap) {
       return { allowed: false, consumed: current }
     }
@@ -279,6 +339,7 @@ export class LocalDataStore implements DataStore {
       identityId,
       dayKey,
       consumed: next,
+      ...(existing?.bonusEdits ? { bonusEdits: existing.bonusEdits } : {}),
       updatedAt: new Date().toISOString(),
     }
     this.persist()
@@ -287,12 +348,14 @@ export class LocalDataStore implements DataStore {
 
   refundQuota(identityId: string, dayKey: string): number {
     const key = this.counterKey(identityId, dayKey)
-    const current = this.state.usageCounters[key]?.consumed ?? 0
+    const existing = this.state.usageCounters[key]
+    const current = existing?.consumed ?? 0
     const next = Math.max(0, current - 1)
     this.state.usageCounters[key] = {
       identityId,
       dayKey,
       consumed: next,
+      ...(existing?.bonusEdits ? { bonusEdits: existing.bonusEdits } : {}),
       updatedAt: new Date().toISOString(),
     }
     this.persist()
@@ -303,12 +366,16 @@ export class LocalDataStore implements DataStore {
     if (fromIdentityId === toIdentityId) return
     const fromKey = this.counterKey(fromIdentityId, dayKey)
     const toKey = this.counterKey(toIdentityId, dayKey)
-    const fromCount = this.state.usageCounters[fromKey]?.consumed ?? 0
-    const toCount = this.state.usageCounters[toKey]?.consumed ?? 0
+    const fromCounter = this.state.usageCounters[fromKey]
+    const toCounter = this.state.usageCounters[toKey]
+    const fromCount = fromCounter?.consumed ?? 0
+    const toCount = toCounter?.consumed ?? 0
+    const totalBonus = (fromCounter?.bonusEdits ?? 0) + (toCounter?.bonusEdits ?? 0)
     this.state.usageCounters[toKey] = {
       identityId: toIdentityId,
       dayKey,
       consumed: toCount + fromCount,
+      ...(totalBonus > 0 ? { bonusEdits: totalBonus } : {}),
       updatedAt: new Date().toISOString(),
     }
     delete this.state.usageCounters[fromKey]
@@ -340,6 +407,10 @@ export class LocalDataStore implements DataStore {
     return Object.values(this.state.jobs)
       .filter((j) => j.identityId === identityId)
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+  }
+
+  listAllJobs(): JobRecord[] {
+    return Object.values(this.state.jobs)
   }
 
   saveJob(job: JobRecord): void {
@@ -383,6 +454,22 @@ export class LocalDataStore implements DataStore {
     }
     if (removed.length > 0) this.persist()
     return removed
+  }
+
+  recordReferralConversion(entry: ReferralConversionRecord): void {
+    this.state.referrals.push(entry)
+    if (this.state.referrals.length > 2000) {
+      this.state.referrals = this.state.referrals.slice(-2000)
+    }
+    this.persist()
+  }
+
+  countReferralsByReferrer(referrerIdentityId: string): number {
+    return this.state.referrals.filter((r) => r.referrerIdentityId === referrerIdentityId).length
+  }
+
+  listAllReferrals(): ReferralConversionRecord[] {
+    return this.state.referrals.slice()
   }
 
   recordAudit(entry: LifecycleAuditRecord): void {

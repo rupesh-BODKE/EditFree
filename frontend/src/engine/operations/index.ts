@@ -129,6 +129,12 @@ export function applyOperation(doc: EditDocument, op: EngineOperation): EditDocu
         },
       }
 
+    case 'setTextOverlay':
+      return {
+        ...doc,
+        textOverlay: op.overlay && op.overlay.text.trim().length > 0 ? { ...op.overlay } : null,
+      }
+
     case 'applyCutout': {
       const nextRefs = {
         ...doc.refs,
