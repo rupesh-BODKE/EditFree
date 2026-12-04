@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks'
+import { useEffect, useState } from 'preact/hooks'
 import type {
   Adjustments,
   CanvasBackground,
@@ -97,6 +97,11 @@ export function InspectorPanel({
   const [resizeW, setResizeW] = useState(String(doc.canvas.width))
   const [resizeH, setResizeH] = useState(String(doc.canvas.height))
 
+  useEffect(() => {
+    setResizeW(String(doc.canvas.width))
+    setResizeH(String(doc.canvas.height))
+  }, [doc.canvas.width, doc.canvas.height])
+
   if (!node) return null
 
   const activeAdj = {
@@ -163,6 +168,40 @@ export function InspectorPanel({
                 />
               ))}
             </div>
+            <label
+              htmlFor="custom-bg-color"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+                fontSize: '12.5px',
+                color: 'var(--text-secondary)',
+                marginTop: '4px',
+              }}
+            >
+              <span>Custom solid color</span>
+              <input
+                id="custom-bg-color"
+                type="color"
+                value={doc.canvas.background.kind === 'solid' ? doc.canvas.background.color : '#4F46E5'}
+                onInput={(e) =>
+                  onCommitOp({
+                    type: 'setBackground',
+                    background: { kind: 'solid', color: (e.currentTarget as HTMLInputElement).value },
+                  })
+                }
+                style={{
+                  width: '36px',
+                  height: '28px',
+                  padding: '2px',
+                  border: '1px solid var(--border-subtle)',
+                  borderRadius: 'var(--radius-sm)',
+                  background: 'var(--bg-surface)',
+                  cursor: 'pointer',
+                }}
+              />
+            </label>
           </div>
         </>
       )}
@@ -272,8 +311,11 @@ export function InspectorPanel({
               <button
                 type="button"
                 class="chip"
-                aria-pressed={node.crop === null}
-                onClick={() => onCommitOp({ type: 'crop', nodeId: node.id, crop: null })}
+                aria-pressed={node.crop === null && doc.canvas.width === srcW && doc.canvas.height === srcH}
+                onClick={() => {
+                  onCommitOp({ type: 'crop', nodeId: node.id, crop: null })
+                  onCommitOp({ type: 'resizeCanvas', width: srcW, height: srcH })
+                }}
               >
                 Full Frame
               </button>

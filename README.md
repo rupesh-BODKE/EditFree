@@ -12,7 +12,7 @@ Upload any photo and edit immediately — no install, no sign-up wall, and no wa
 - **AI Object Eraser** — Paint over unwanted objects with an adjustable canvas brush and inpaint seamlessly.
 - **AI Auto-Enhance** — One-click balanced or subtle lighting, color, and sharpness enhancement.
 - **Instant Local Editing Tools (Unlimited & Free)** — Crop presets (`Free`, `16:9`, `1:1`, `4:5`, `9:16`), 90° rotation, horizontal/vertical flip, brightness, contrast, and saturation sliders at 60fps in Canvas-2D.
-- **Platform Export Presets** — One-tap sizing for YouTube Thumbnail (`1280×720`), Instagram Square (`1080×1080`), Instagram Portrait (`1080×1350`), Instagram/TikTok Story (`1080×1920`), X/Twitter Header (`1500×500`), and LinkedIn Banner (`1584×396`) in PNG, JPEG, or WebP with zero watermarks.
+- **Platform Export Presets** — One-tap sizing for YouTube Thumbnail (`1280×720`), Instagram Post (`1080×1080`), Instagram Portrait (`1080×1350`), Reels/TikTok/Story (`1080×1920`), X/Twitter Post (`1600×900`), and LinkedIn Banner (`1584×396`) in PNG, JPEG, or WebP with zero watermarks.
 - **Anonymous-First + Optional Free Account** — Start editing immediately with **5 AI edits/day** (resetting midnight IST). Sign up free anytime to raise the cap to **20 AI edits/day** and unlock **7-day project history** (~5 projects) without losing in-progress work.
 - **Process & Delete Privacy** — Anonymous uploads auto-expire on a short TTL; account projects auto-expire after 7 rolling days; instant **Delete Data** and **Delete Account** controls purge user bytes and record verifiable lifecycle audit entries.
 

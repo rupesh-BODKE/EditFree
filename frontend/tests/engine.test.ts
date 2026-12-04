@@ -9,6 +9,7 @@ import {
   serializeHistory,
   undoHistory,
 } from '../src/engine/index.ts'
+import { EXPORT_PRESETS } from '../src/processing/export/index.ts'
 import { routeApiFailure } from '../src/services/failureRouter.ts'
 import type { ErrorCode } from '../src/services/api/types.ts'
 
@@ -131,3 +132,54 @@ describe('Failure Router (D7 §16)', () => {
     ).toBe('account-upsell')
   })
 })
+
+describe('Canvas Resize, Crop, Background & Platform Export Presets', () => {
+  const baseRef = {
+    refId: 'ref_orig',
+    width: 1200,
+    height: 800,
+    contentType: 'image/png',
+  }
+
+  it('clamps resize dimensions, updates background, crops, and resets adjustments cleanly', () => {
+    let doc = createDocument({ name: 'Banner', initialRef: baseRef })
+    doc = applyOperation(doc, { type: 'resizeCanvas', width: 10, height: 9999 })
+    expect(doc.canvas.width).toBe(64)
+    expect(doc.canvas.height).toBe(4096)
+
+    doc = applyOperation(doc, { type: 'setBackground', background: { kind: 'solid', color: '#4F46E5' } })
+    expect(doc.canvas.background).toEqual({ kind: 'solid', color: '#4F46E5' })
+
+    doc = applyOperation(doc, {
+      type: 'crop',
+      nodeId: 'node_main',
+      crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
+    })
+    expect(doc.nodes[0].crop).toEqual({ x: 0.1, y: 0.1, width: 0.8, height: 0.8 })
+
+    doc = applyOperation(doc, {
+      type: 'setAdjustments',
+      nodeId: 'node_main',
+      patch: { brightness: 40, contrast: 20, saturation: -30 },
+    })
+    doc = applyOperation(doc, { type: 'resetAdjustments', nodeId: 'node_main' })
+    expect(doc.nodes[0].adjustments).toEqual({ brightness: 0, contrast: 0, saturation: 0 })
+  })
+
+  it('exposes standard creator platform export presets with exact dimensions', () => {
+    const byId = Object.fromEntries(EXPORT_PRESETS.map((p) => [p.id, p]))
+    expect(byId['youtube-thumb']?.width).toBe(1280)
+    expect(byId['youtube-thumb']?.height).toBe(720)
+    expect(byId['ig-post']?.width).toBe(1080)
+    expect(byId['ig-post']?.height).toBe(1080)
+    expect(byId['ig-portrait']?.width).toBe(1080)
+    expect(byId['ig-portrait']?.height).toBe(1350)
+    expect(byId['reels-tiktok']?.width).toBe(1080)
+    expect(byId['reels-tiktok']?.height).toBe(1920)
+    expect(byId['twitter-post']?.width).toBe(1600)
+    expect(byId['twitter-post']?.height).toBe(900)
+    expect(byId['linkedin-banner']?.width).toBe(1584)
+    expect(byId['linkedin-banner']?.height).toBe(396)
+  })
+})
+
