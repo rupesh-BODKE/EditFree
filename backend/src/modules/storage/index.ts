@@ -49,6 +49,7 @@ export interface ObjectStorage {
   deleteObject(objectKey: string): boolean
   deleteByOwnerPrefix(prefix: 'anon' | 'acct', ownerId: string): number
   sweepExpired(now?: Date): number
+  flushPendingWrites?(): Promise<void>
 }
 
 /**
@@ -257,17 +258,23 @@ export class LocalObjectStorage implements ObjectStorage {
       if (fs.existsSync(ownerDir)) {
         const entries = fs.readdirSync(ownerDir)
         for (const entry of entries) {
-          if (!entry.endsWith('.meta.json')) count += 1
+          if (!entry.endsWith('.meta.json')) continue
+          const metaPath = path.join(ownerDir, entry)
+          try {
+            const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as StoredObjectMeta
+            if (this.deleteObject(meta.objectKey)) count += 1
+          } catch {
+            const objectKey = `${matchPrefix}${entry.slice(0, -'.meta.json'.length)}`
+            if (this.deleteObject(objectKey)) count += 1
+          }
         }
-        fs.rmSync(ownerDir, { recursive: true, force: true })
       }
       return count
     }
 
     for (const key of Array.from(this.memObjects.keys())) {
       if (key.startsWith(matchPrefix)) {
-        this.memObjects.delete(key)
-        count += 1
+        if (this.deleteObject(key)) count += 1
       }
     }
     return count

@@ -46,7 +46,7 @@ export class LifecycleManager {
     return { expiredObjects, expiredProjects }
   }
 
-  deleteProject(projectId: string, accountId: string): boolean {
+  async deleteProject(projectId: string, accountId: string): Promise<boolean> {
     const proj = this.store.getProject(projectId)
     if (!proj || proj.accountId !== accountId) return false
 
@@ -56,6 +56,7 @@ export class LifecycleManager {
         deletedObjects += 1
       }
     }
+    await this.storage.flushPendingWrites?.()
     this.store.deleteProject(projectId)
     this.store.recordAudit({
       id: `aud_${crypto.randomBytes(8).toString('hex')}`,
@@ -67,11 +68,12 @@ export class LifecycleManager {
     return true
   }
 
-  deleteSessionContent(identity: IdentityRecord): number {
+  async deleteSessionContent(identity: IdentityRecord): Promise<number> {
     this.jobs.cancelAllForIdentity(identity.id)
     const anonDeleted = this.storage.deleteByOwnerPrefix('anon', identity.id)
     const acctSessionDeleted =
       identity.kind === 'anonymous' ? 0 : this.storage.deleteByOwnerPrefix('acct', identity.id)
+    await this.storage.flushPendingWrites?.()
 
     this.store.recordAudit({
       id: `aud_${crypto.randomBytes(8).toString('hex')}`,
@@ -83,24 +85,28 @@ export class LifecycleManager {
     return anonDeleted + acctSessionDeleted
   }
 
-  deleteAccountCascade(identity: IdentityRecord): { deletedCount: number } {
+  async deleteAccountCascade(identity: IdentityRecord): Promise<{ deletedCount: number }> {
     if (!identity.accountId) return { deletedCount: 0 }
-    this.jobs.cancelAllForIdentity(identity.id)
+    const accountIdentities = this.store
+      .listAllIdentities()
+      .filter((record) => record.accountId === identity.accountId)
+    for (const accountIdentity of accountIdentities) {
+      this.jobs.cancelAllForIdentity(accountIdentity.id)
+    }
+
+    const accountProjects = this.store.listProjectsByAccount(identity.accountId)
+    let deletedObjects = 0
+    for (const accountIdentity of accountIdentities) {
+      deletedObjects += this.storage.deleteByOwnerPrefix('anon', accountIdentity.id)
+      deletedObjects += this.storage.deleteByOwnerPrefix('acct', accountIdentity.id)
+    }
+    deletedObjects += this.storage.deleteByOwnerPrefix('acct', identity.accountId)
+    await this.storage.flushPendingWrites?.()
 
     const removedProjects = this.store.deleteProjectsByAccount(identity.accountId)
-    let deletedObjects = 0
-    for (const proj of removedProjects) {
-      for (const obj of proj.objects) {
-        if (this.storage.deleteObject(obj.objectKey)) deletedObjects += 1
-      }
-    }
-    deletedObjects += this.storage.deleteByOwnerPrefix('anon', identity.id)
-    deletedObjects += this.storage.deleteByOwnerPrefix('acct', identity.id)
-    deletedObjects += this.storage.deleteByOwnerPrefix('acct', identity.accountId)
-
     this.store.deleteAccount(identity.accountId)
 
-    const total = deletedObjects + removedProjects.length + 1
+    const total = deletedObjects + Math.max(accountProjects.length, removedProjects.length) + 1
     this.store.recordAudit({
       id: `aud_${crypto.randomBytes(8).toString('hex')}`,
       action: 'USER_DELETE_ACCOUNT',

@@ -60,6 +60,21 @@ export class JobOrchestrator {
     }
   }
 
+  recoverPendingJobs(): number {
+    let recovered = 0
+    for (const job of this.store.listAllJobs()) {
+      if (!['QUEUED', 'DISPATCHED', 'PROCESSING'].includes(job.state)) continue
+      const identity = this.store.getIdentity(job.identityId)
+      if (!identity) {
+        this.failAndRefund(job, 'INTERNAL', true, 0)
+        continue
+      }
+      this.scheduleExecution(job, identity)
+      recovered += 1
+    }
+    return recovered
+  }
+
   private hashRequest(operation: AiOperation, inputKey: string, params: Record<string, unknown>): string {
     const canonical = JSON.stringify({ operation, inputKey, params })
     return crypto.createHash('sha256').update(canonical).digest('hex')
@@ -282,6 +297,7 @@ export class JobOrchestrator {
           bytes: outBytes,
           expiresAt: new Date(Date.now() + ttlMs).toISOString(),
         })
+        await this.storage.flushPendingWrites?.()
         const resultWriteMs = Date.now() - writeStart
 
         postCheck.state = 'SUCCEEDED'

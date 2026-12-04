@@ -85,4 +85,28 @@ describe('S3 / Cloudflare R2 SigV4 Presigner (ADR-0005)', () => {
     expect(calls[1].method).toBe('DELETE')
     expect(calls[1].url).toContain('/editfree-prod/anon/u1/test.png?')
   })
+
+  it('surfaces remote failures and retries deletes without dropping the local object', async () => {
+    let deleteStatus = 500
+    const mockFetch: typeof fetch = async (_input, init) =>
+      new Response(null, { status: init?.method === 'DELETE' ? deleteStatus : 200 })
+    const storage = new S3ObjectStorage(cfg, 'local-secret', null, mockFetch)
+    const objectKey = 'anon/u1/retry.png'
+    storage.putObject({
+      objectKey,
+      ownerId: 'u1',
+      contentType: 'image/png',
+      bytes: Buffer.from([1, 2, 3]),
+      expiresAt: null,
+    })
+    await storage.flushPendingWrites()
+
+    storage.deleteObject(objectKey)
+    await expect(storage.flushPendingWrites()).rejects.toThrow(/Remote object storage operation failed/)
+    expect(storage.headObject(objectKey)).not.toBeNull()
+
+    deleteStatus = 204
+    await storage.flushPendingWrites()
+    expect(storage.headObject(objectKey)).toBeNull()
+  })
 })

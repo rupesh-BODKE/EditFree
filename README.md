@@ -97,7 +97,8 @@ See `.env.example` for all supported variables:
 | `PORT` | `3000` | Backend HTTP listening port |
 | `HOST` | `0.0.0.0` | Backend bind address |
 | `DATA_DIR` | `.data` | Local state & object storage directory |
-| `APP_SECRET` | *(dev default)* | HMAC secret for signing session tokens & storage URLs |
+| `APP_SECRET` | *(dev default)* | HMAC secret; required and unique in production |
+| `OPS_ADMIN_KEY` | *(unset)* | Required in production; protects the ops dashboard and quota-cap changes |
 | `CAP_ANONYMOUS_PER_DAY` | `5` | Anonymous daily AI edit cap (midnight IST reset) |
 | `CAP_ACCOUNT_PER_DAY` | `20` | Free account daily AI edit cap (runtime-tunable via `PATCH /v1/config/caps`) |
 | `HF_API_TOKEN` | *(optional)* | Optional Hugging Face Inference token for external cutout model |
@@ -110,7 +111,7 @@ Launch both the Nginx-served frontend and Hono backend together:
 
 ```bash
 cp .env.example .env
-# Set a strong APP_SECRET in .env
+# Set unique APP_SECRET and OPS_ADMIN_KEY values (at least 32 characters each)
 docker compose up --build
 ```
 

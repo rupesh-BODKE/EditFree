@@ -36,7 +36,7 @@ function intEnv(key: string, fallback: number): number {
 }
 
 export function loadConfig(overrides: Partial<RuntimeConfig> = {}): RuntimeConfig {
-  return {
+  const config: RuntimeConfig = {
     port: intEnv('PORT', 3000),
     host: process.env.HOST || '0.0.0.0',
     nodeEnv: process.env.NODE_ENV || 'development',
@@ -64,4 +64,20 @@ export function loadConfig(overrides: Partial<RuntimeConfig> = {}): RuntimeConfi
     s3SecretAccessKey: process.env.S3_SECRET_ACCESS_KEY || null,
     ...overrides,
   }
+
+  if (config.nodeEnv === 'production') {
+    const invalidSecret = (secret: string | null): boolean =>
+      !secret ||
+      secret.length < 32 ||
+      /^(change-me|editfree-dev-secret)/i.test(secret)
+
+    if (invalidSecret(config.appSecret)) {
+      throw new Error('Production requires a unique APP_SECRET of at least 32 characters')
+    }
+    if (invalidSecret(config.opsAdminKey)) {
+      throw new Error('Production requires a unique OPS_ADMIN_KEY of at least 32 characters')
+    }
+  }
+
+  return config
 }
