@@ -1,28 +1,26 @@
-# dev
-.yarn/
-!.yarn/releases
-.vscode/*
-!.vscode/launch.json
-!.vscode/*.code-snippets
-.idea/workspace.xml
-.idea/usage.statistics.xml
-.idea/shelf
-
-# deps
+# Dependencies
 node_modules/
 
-# env
+# Build output
+dist/
+
+# Local runtime storage & data
+.data/
+
+# Environment
 .env
+.env.local
 .env.production
 
-# logs
+# Logs
 logs/
 *.log
 npm-debug.log*
 yarn-debug.log*
-yarn-error.log*
 pnpm-debug.log*
-lerna-debug.log*
 
-# misc
+# Editor & OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
 .DS_Store

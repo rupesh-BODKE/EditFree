@@ -1,0 +1,106 @@
+/* EditFree Design Tokens (D8 §12 · D13 §5)
+ * Three-strata token architecture: Base → Semantic → Component.
+ * Zero webfont bytes (system UI stack) for instant first paint (D5).
+ */
+:root {
+  /* Base ramps */
+  --color-neutral-0: #ffffff;
+  --color-neutral-50: #f8fafc;
+  --color-neutral-100: #f1f5f9;
+  --color-neutral-200: #e2e8f0;
+  --color-neutral-300: #cbd5e1;
+  --color-neutral-500: #64748b;
+  --color-neutral-700: #334155;
+  --color-neutral-900: #0f172a;
+
+  --color-accent-50: #eef2ff;
+  --color-accent-100: #e0e7ff;
+  --color-accent-500: #6366f1;
+  --color-accent-600: #4f46e5;
+  --color-accent-700: #4338ca;
+
+  --color-success-bg: #ecfdf5;
+  --color-success-text: #047857;
+  --color-success-border: #a7f3d0;
+
+  --color-warn-bg: #fffbeb;
+  --color-warn-text: #b45309;
+  --color-warn-border: #fde68a;
+
+  --color-error-bg: #fef2f2;
+  --color-error-text: #b91c1c;
+  --color-error-border: #fecaca;
+
+  /* Semantic surfaces & text */
+  --surface-base: var(--color-neutral-50);
+  --surface-raised: var(--color-neutral-0);
+  --surface-sunken: var(--color-neutral-100);
+  --surface-canvas: #e9eef5;
+  --surface-overlay: var(--color-neutral-900);
+
+  --text-primary: var(--color-neutral-900);
+  --text-secondary: var(--color-neutral-700);
+  --text-muted: var(--color-neutral-500);
+  --text-on-accent: var(--color-neutral-0);
+
+  --action-primary: var(--color-accent-600);
+  --action-primary-hover: var(--color-accent-700);
+  --action-primary-soft: var(--color-accent-50);
+  --action-primary-soft-border: var(--color-accent-100);
+
+  --border-default: var(--color-neutral-200);
+  --border-strong: var(--color-neutral-300);
+
+  /* Typography */
+  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-round: 9999px;
+
+  /* Elevation & z-index planes (D8 §9 LL4) */
+  --z-base: 1;
+  --z-raised: 10;
+  --z-canvas-overlay: 20;
+  --z-popover: 40;
+  --z-dialog: 60;
+  --z-toast: 80;
+
+  --shadow-raised: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-popover: 0 8px 24px rgba(15, 23, 42, 0.12);
+  --shadow-modal: 0 20px 50px rgba(15, 23, 42, 0.22);
+
+  /* Motion (compositor-only feedback) */
+  --duration-instant: 90ms;
+  --duration-fast: 160ms;
+  --easing-standard: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Accessibility tokens */
+  --focus-ring: 0 0 0 2px var(--surface-raised), 0 0 0 4px var(--action-primary);
+  --target-min: 38px;
+
+  /* Layout regions (D8 §9) */
+  --topbar-height: 54px;
+  --actionbar-height: 56px;
+  --rail-width: 76px;
+  --inspector-width: 292px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-instant: 1ms;
+    --duration-fast: 1ms;
+  }
+}
