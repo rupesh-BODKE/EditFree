@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import fs from 'node:fs'
 import path from 'node:path'
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
@@ -86,6 +87,37 @@ export function createDependencies(overrides: Partial<RuntimeConfig> = {}, inMem
   const lifecycle = new LifecycleManager(store, storage, jobs)
 
   return { config, store, storage, auth, pipeline, jobs, lifecycle }
+}
+
+const STATIC_MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.ico': 'image/x-icon',
+}
+
+function resolveStaticDir(): string | null {
+  const candidates = [
+    process.env.STATIC_DIR,
+    path.resolve(process.cwd(), '../frontend/dist'),
+    path.resolve(process.cwd(), 'frontend/dist'),
+  ].filter((p): p is string => Boolean(p))
+
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, 'index.html'))) {
+      return dir
+    }
+  }
+  return null
 }
 
 function makeRequestId(): string {
@@ -264,9 +296,13 @@ export function createApp(deps: AppDependencies) {
       timestamp: new Date().toISOString(),
     })
   }
-  app.get('/', healthHandler)
   app.get('/health', healthHandler)
   app.get('/v1/health', healthHandler)
+
+  const staticDir = resolveStaticDir()
+  if (!staticDir) {
+    app.get('/', healthHandler)
+  }
 
   // --- D6 §10: Identity & Sessions ---
 
@@ -972,6 +1008,43 @@ export function createApp(deps: AppDependencies) {
       caps: deps.store.getCapConfig(),
     })
   })
+
+  // Serve compiled EditFree Studio SPA on non-API GET routes when frontend/dist is present
+  if (staticDir) {
+    const indexHtmlPath = path.join(staticDir, 'index.html')
+    const serveStaticFile = (c: Context, filePath: string, isImmutable: boolean) => {
+      const ext = path.extname(filePath).toLowerCase()
+      const contentType = STATIC_MIME[ext] || 'application/octet-stream'
+      const body = fs.readFileSync(filePath)
+      return new Response(body, {
+        status: 200,
+        headers: {
+          'Content-Type': contentType,
+          'Cache-Control': isImmutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+        },
+      })
+    }
+
+    app.get('*', (c, next) => {
+      const reqPath = c.req.path
+      if (reqPath.startsWith('/v1/') || reqPath === '/v1' || reqPath.startsWith('/storage/')) {
+        return next()
+      }
+
+      const rel = reqPath === '/' ? 'index.html' : reqPath.replace(/^\/+/, '')
+      const resolved = path.resolve(staticDir, rel)
+      if (resolved.startsWith(staticDir) && fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+        return serveStaticFile(c, resolved, reqPath.startsWith('/assets/'))
+      }
+
+      // SPA fallback for SEO tool routes (/background-remover, /youtube-thumbnail-maker, etc.)
+      if (!path.extname(reqPath) && fs.existsSync(indexHtmlPath)) {
+        return serveStaticFile(c, indexHtmlPath, false)
+      }
+
+      return next()
+    })
+  }
 
   // Unknown routes return D6-compliant NOT_FOUND envelope
   app.notFound((c) => {
