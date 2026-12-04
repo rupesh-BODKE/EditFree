@@ -21,6 +21,11 @@ export interface RuntimeConfig {
   hfCutoutModel: string
   removeBgApiKey: string | null
   replicateApiToken: string | null
+  s3Endpoint: string | null
+  s3Bucket: string | null
+  s3Region: string
+  s3AccessKeyId: string | null
+  s3SecretAccessKey: string | null
 }
 
 function intEnv(key: string, fallback: number): number {
@@ -52,6 +57,11 @@ export function loadConfig(overrides: Partial<RuntimeConfig> = {}): RuntimeConfi
     hfCutoutModel: process.env.HF_CUTOUT_MODEL || 'briaai/RMBG-1.4',
     removeBgApiKey: process.env.REMOVEBG_API_KEY || null,
     replicateApiToken: process.env.REPLICATE_API_TOKEN || null,
+    s3Endpoint: process.env.S3_ENDPOINT || null,
+    s3Bucket: process.env.S3_BUCKET || null,
+    s3Region: process.env.S3_REGION || 'auto',
+    s3AccessKeyId: process.env.S3_ACCESS_KEY_ID || null,
+    s3SecretAccessKey: process.env.S3_SECRET_ACCESS_KEY || null,
     ...overrides,
   }
 }

@@ -52,6 +52,9 @@ jobs:
       - name: Build backend & frontend
         run: npm run build
 
+      - name: Live E2E HTTP smoke suite
+        run: npm run smoke
+
       - name: Enforce D5 client critical-path bundle budget (<= 200 KB gzip)
         run: |
           node -e '

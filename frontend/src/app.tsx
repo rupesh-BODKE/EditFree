@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 import {
+  loadSavedLocale,
+  saveLocale,
+  STRINGS,
+  type Locale,
+} from './lib/i18n.ts'
+import {
   LANDING_INTENTS,
   resolveLandingIntent,
   type LandingIntent,
@@ -72,6 +78,11 @@ import {
   IconUser,
 } from './ui/shared/Icons.tsx'
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt(): Promise<void>
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>
+}
+
 interface ToastItem {
   id: string
   message: string
@@ -107,6 +118,9 @@ export function App() {
   )
   const [batchFiles, setBatchFiles] = useState<File[]>([])
   const [batchIndex, setBatchIndex] = useState(0)
+  const [locale, setLocale] = useState<Locale>(() => loadSavedLocale())
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null)
+  const t = STRINGS[locale]
   const [previewAdjustments, setPreviewAdjustments] = useState<Partial<Adjustments> | null>(null)
   const [brushSize, setBrushSize] = useState(32)
   const [hasMaskStrokes, setHasMaskStrokes] = useState(false)
@@ -387,6 +401,34 @@ export function App() {
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
   }, [handleOpenFiles, pushToast])
+
+  // Capture PWA beforeinstallprompt so mobile/desktop users can install EditFree in 1 tap
+  useEffect(() => {
+    const onInstallPrompt = (e: Event) => {
+      e.preventDefault()
+      setInstallPrompt(e as BeforeInstallPromptEvent)
+    }
+    window.addEventListener('beforeinstallprompt', onInstallPrompt)
+    return () => window.removeEventListener('beforeinstallprompt', onInstallPrompt)
+  }, [])
+
+  const toggleLocale = useCallback(() => {
+    setLocale((prev) => {
+      const next: Locale = prev === 'en' ? 'hi' : 'en'
+      saveLocale(next)
+      return next
+    })
+  }, [])
+
+  const handleInstallApp = useCallback(async () => {
+    if (!installPrompt) return
+    await installPrompt.prompt()
+    const choice = await installPrompt.userChoice
+    if (choice.outcome === 'accepted') {
+      pushToast('EditFree installed — works offline for local tools!', 'success')
+    }
+    setInstallPrompt(null)
+  }, [installPrompt, pushToast])
 
   const handleLoadSample = useCallback(
     async (presetId: string) => {
@@ -979,7 +1021,7 @@ export function App() {
                 onClick={() => fileInputRef.current?.click()}
               >
                 <IconUpload size={15} />
-                <span class="hide-sm">New Photo</span>
+                <span class="hide-sm">{t.newPhoto}</span>
               </button>
               <button
                 type="button"
@@ -1041,6 +1083,26 @@ export function App() {
         </div>
 
         <div class="topbar-right">
+          {installPrompt && (
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm hide-sm"
+              onClick={() => void handleInstallApp()}
+            >
+              {t.installApp}
+            </button>
+          )}
+
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm"
+            onClick={toggleLocale}
+            aria-label="Switch language between English and Hindi"
+            title="Switch English / हिंदी"
+          >
+            {locale === 'en' ? 'हिं' : 'EN'}
+          </button>
+
           <button
             type="button"
             class="quota-pill tabular"
@@ -1054,7 +1116,7 @@ export function App() {
           >
             <span class="quota-dot" />
             <span>
-              {quota ? `${quota.remainingToday}/${quota.capPerDay} AI edits` : '— AI edits'}
+              {quota ? `${quota.remainingToday}/${quota.capPerDay} ${t.aiEditsLabel}` : `— ${t.aiEditsLabel}`}
             </span>
           </button>
 
@@ -1065,7 +1127,7 @@ export function App() {
             title="7-day Project History"
           >
             <IconHistory size={16} />
-            <span class="hide-sm">History</span>
+            <span class="hide-sm">{t.history}</span>
           </button>
 
           <button
@@ -1077,7 +1139,7 @@ export function App() {
             <span class="hide-sm">
               {session?.identityKind === 'account'
                 ? session.accountEmail?.split('@')[0]
-                : 'Sign Up Free (20/day)'}
+                : t.signUpFree}
             </span>
           </button>
 
@@ -1118,8 +1180,8 @@ export function App() {
             )}
 
             <div class="landing-hero">
-              <h1>{landingIntent.headline}</h1>
-              <p>{landingIntent.subheadline}</p>
+              <h1>{t.hindiHeroOverride ? t.hindiHeroOverride.headline : landingIntent.headline}</h1>
+              <p>{t.hindiHeroOverride ? t.hindiHeroOverride.subheadline : landingIntent.subheadline}</p>
             </div>
 
             <div
@@ -1145,7 +1207,7 @@ export function App() {
                 class="btn btn-primary"
                 onClick={() => fileInputRef.current?.click()}
               >
-                {landingIntent.ctaLabel}
+                {t.hindiHeroOverride ? t.hindiHeroOverride.cta : landingIntent.ctaLabel}
               </button>
               <div class="dropzone-hint">
                 Drag & drop 1 or multiple PNG, JPEG, WebP files — or press Ctrl+V to paste directly
@@ -1153,7 +1215,7 @@ export function App() {
             </div>
 
             <div class="sample-strip">
-              <div class="sample-strip-label">Or try a 1-click studio sample</div>
+              <div class="sample-strip-label">{t.sampleStripLabel}</div>
               <div class="sample-grid">
                 {SAMPLE_PRESETS.map((sample) => (
                   <button
@@ -1187,9 +1249,9 @@ export function App() {
             </nav>
 
             <div class="trust-bar">
-              <span class="trust-item">5 free AI edits/day anonymous · 20/day free account</span>
-              <span class="trust-item">Process & auto-delete privacy</span>
-              <span class="trust-item">No watermark, ever</span>
+              <span class="trust-item">{t.trustQuota}</span>
+              <span class="trust-item">{t.trustPrivacy}</span>
+              <span class="trust-item">{t.trustWatermark}</span>
             </div>
           </div>
         </main>
@@ -1200,12 +1262,12 @@ export function App() {
             <nav class="tool-rail" aria-label="Editing tools">
               {(
                 [
-                  ['cutout', 'Cutout', IconCutout, '1'],
-                  ['erase', 'Erase', IconErase, '2'],
-                  ['enhance', 'Enhance', IconEnhance, '3'],
-                  ['crop', 'Crop', IconCrop, '4'],
-                  ['adjust', 'Adjust', IconAdjust, '5'],
-                  ['text', 'Text', IconText, '6'],
+                  ['cutout', t.tools.cutout, IconCutout, '1'],
+                  ['erase', t.tools.erase, IconErase, '2'],
+                  ['enhance', t.tools.enhance, IconEnhance, '3'],
+                  ['crop', t.tools.crop, IconCrop, '4'],
+                  ['adjust', t.tools.adjust, IconAdjust, '5'],
+                  ['text', t.tools.text, IconText, '6'],
                 ] as const
               ).map(([id, label, Icon, key]) => (
                 <button
@@ -1277,7 +1339,7 @@ export function App() {
                 title="Delete session uploads immediately"
               >
                 <IconTrash size={15} />
-                <span class="hide-sm">Delete Data</span>
+                <span class="hide-sm">{t.deleteData}</span>
               </button>
 
               <button
@@ -1285,7 +1347,7 @@ export function App() {
                 class="btn btn-secondary btn-sm"
                 onClick={() => void handleSaveProject()}
               >
-                Save to History
+                {t.saveHistory}
               </button>
 
               <button
@@ -1294,7 +1356,7 @@ export function App() {
                 onClick={() => setOpenDialog('export')}
               >
                 <IconExport size={16} />
-                Export
+                {t.exportBtn}
               </button>
             </div>
           </footer>

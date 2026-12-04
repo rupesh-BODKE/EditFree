@@ -10,6 +10,7 @@ import {
   undoHistory,
 } from '../src/engine/index.ts'
 import { EXPORT_PRESETS } from '../src/processing/export/index.ts'
+import { STRINGS } from '../src/lib/i18n.ts'
 import { LANDING_INTENTS, resolveLandingIntent } from '../src/lib/routes.ts'
 import { routeApiFailure } from '../src/services/failureRouter.ts'
 import type { ErrorCode } from '../src/services/api/types.ts'
@@ -229,6 +230,17 @@ describe('Canvas Resize, Crop, Background & Platform Export Presets', () => {
     expect(resolveLandingIntent('/object-eraser').defaultTool).toBe('erase')
     expect(resolveLandingIntent('/photo-enhancer').defaultTool).toBe('enhance')
     expect(resolveLandingIntent('/unknown-path').path).toBe('/')
+  })
+
+  it('provides complete English and Hindi UI strings for all 6 studio tools', () => {
+    for (const locale of ['en', 'hi'] as const) {
+      const s = STRINGS[locale]
+      expect(s.exportBtn.length).toBeGreaterThan(0)
+      expect(Object.keys(s.tools)).toEqual(['cutout', 'erase', 'enhance', 'crop', 'adjust', 'text'])
+      for (const label of Object.values(s.tools)) {
+        expect(label.length).toBeGreaterThan(0)
+      }
+    }
   })
 })
 

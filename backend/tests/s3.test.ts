@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { presignS3Url } from '../src/modules/storage/s3SigV4.js'
+import { S3ObjectStorage } from '../src/modules/storage/s3Storage.js'
 
 describe('S3 / Cloudflare R2 SigV4 Presigner (ADR-0005)', () => {
   const cfg = {
@@ -54,5 +55,34 @@ describe('S3 / Cloudflare R2 SigV4 Presigner (ADR-0005)', () => {
     expect(parsed.searchParams.get('X-Amz-Expires')).toBe('60')
     expect(parsed.searchParams.get('X-Amz-SignedHeaders')).toBe('host')
     expect(res.expiresAt).toBe('2026-12-04T08:01:00.000Z')
+  })
+
+  it('replicates putObject & deleteObject through S3ObjectStorage using SigV4 fetch calls', async () => {
+    const calls: Array<{ url: string; method: string }> = []
+    const mockFetch: typeof fetch = async (input, init) => {
+      calls.push({ url: String(input), method: init?.method || 'GET' })
+      return new Response(null, { status: 200 })
+    }
+
+    const storage = new S3ObjectStorage(cfg, 'local-secret', null, mockFetch)
+    const summary = storage.getRemoteBucketSummary()
+    expect(summary.bucket).toBe('editfree-prod')
+    expect(summary.endpointHost).toBe('demo-account.r2.cloudflarestorage.com')
+
+    const putOk = await storage.syncPutToRemote({
+      objectKey: 'anon/u1/test.png',
+      contentType: 'image/png',
+      bytes: Buffer.from([1, 2, 3, 4]),
+    })
+    expect(putOk).toBe(true)
+
+    const delOk = await storage.syncDeleteFromRemote('anon/u1/test.png')
+    expect(delOk).toBe(true)
+
+    expect(calls.length).toBe(2)
+    expect(calls[0].method).toBe('PUT')
+    expect(calls[0].url).toContain('/editfree-prod/anon/u1/test.png?')
+    expect(calls[1].method).toBe('DELETE')
+    expect(calls[1].url).toContain('/editfree-prod/anon/u1/test.png?')
   })
 })

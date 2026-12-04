@@ -20,6 +20,7 @@ import { JobOrchestrator } from '../jobs/orchestrator.js'
 import { LifecycleManager } from '../lifecycle/sweeper.js'
 import { LocalDataStore, type DataStore, type IdentityRecord, type ProjectRecord } from '../store/index.js'
 import { LocalObjectStorage, type ObjectStorage } from '../storage/index.js'
+import { S3ObjectStorage } from '../storage/s3Storage.js'
 
 const VALID_OPERATIONS: readonly AiOperation[] = ['removeBackground', 'eraseObject', 'enhance']
 
@@ -53,10 +54,25 @@ export function createDependencies(overrides: Partial<RuntimeConfig> = {}, inMem
       accountPerDay: config.capAccountPerDay,
     },
   )
-  const storage = new LocalObjectStorage(
-    inMemory ? null : path.join(config.dataDir, 'objects'),
-    config.appSecret,
-  )
+  const s3Configured =
+    !inMemory &&
+    Boolean(config.s3Endpoint && config.s3Bucket && config.s3AccessKeyId && config.s3SecretAccessKey)
+  const storage: ObjectStorage = s3Configured
+    ? new S3ObjectStorage(
+        {
+          endpoint: config.s3Endpoint!,
+          bucket: config.s3Bucket!,
+          region: config.s3Region,
+          accessKeyId: config.s3AccessKeyId!,
+          secretAccessKey: config.s3SecretAccessKey!,
+        },
+        config.appSecret,
+        path.join(config.dataDir, 'objects'),
+      )
+    : new LocalObjectStorage(
+        inMemory ? null : path.join(config.dataDir, 'objects'),
+        config.appSecret,
+      )
   const auth = AuthService.fromConfig(store, config)
   const pipeline = new AiPipeline()
   // Register external AI providers first (if env keys configured), then resilient local CV fallback (D3)
