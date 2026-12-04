@@ -72,3 +72,11 @@ curl -X PATCH https://your-domain/v1/config/caps \
   -H "Content-Type: application/json" \
   -d '{"anonymousPerDay": 4, "accountPerDay": 15}'
 ```
+
+---
+
+## 4. Scaling to Multi-Instance PostgreSQL & Cloudflare R2 / S3
+
+- **PostgreSQL DDL**: Apply `backend/db/schema.sql` (includes D4 PP5 `CHECK` constraints preventing embedded pixel blobs in `projects.composition`, plus indexes for idempotency, rolling 7-day expiry sweeps, and referral attribution).
+- **Cloudflare R2 / AWS S3 Pre-Signed URLs**: Use the zero-dependency SigV4 presigner in `backend/src/modules/storage/s3SigV4.ts` (`presignS3Url`) behind the `ObjectStorage` seam (`ADR-0005`). Configure bucket lifecycle rules matching `anon/` (6h TTL) and `acct/` (7-day rolling TTL).
+

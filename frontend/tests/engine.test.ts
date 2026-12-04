@@ -10,6 +10,7 @@ import {
   undoHistory,
 } from '../src/engine/index.ts'
 import { EXPORT_PRESETS } from '../src/processing/export/index.ts'
+import { LANDING_INTENTS, resolveLandingIntent } from '../src/lib/routes.ts'
 import { routeApiFailure } from '../src/services/failureRouter.ts'
 import type { ErrorCode } from '../src/services/api/types.ts'
 
@@ -219,6 +220,15 @@ describe('Canvas Resize, Crop, Background & Platform Export Presets', () => {
       },
     })
     expect(hist.current.textOverlay).toBeNull()
+  })
+
+  it('resolves SEO tool landing routes and falls back to studio home cleanly', () => {
+    expect(LANDING_INTENTS.length).toBe(5)
+    expect(resolveLandingIntent('/background-remover').defaultTool).toBe('cutout')
+    expect(resolveLandingIntent('/youtube-thumbnail-maker/').defaultTool).toBe('text')
+    expect(resolveLandingIntent('/object-eraser').defaultTool).toBe('erase')
+    expect(resolveLandingIntent('/photo-enhancer').defaultTool).toBe('enhance')
+    expect(resolveLandingIntent('/unknown-path').path).toBe('/')
   })
 })
 
