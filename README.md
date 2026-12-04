@@ -95,12 +95,25 @@ See `.env.example` for all supported variables:
 | --- | --- | --- |
 | `PORT` | `3000` | Backend HTTP listening port |
 | `HOST` | `0.0.0.0` | Backend bind address |
-| `DATA_DIR` | `./.editfree-data` | Local state & object storage directory |
-| `AUTH_SECRET` | *(dev default)* | HMAC secret for signing session tokens & storage URLs |
-| `ANON_DAILY_CAP` | `5` | Anonymous daily AI edit cap (midnight IST reset) |
-| `ACCOUNT_DAILY_CAP` | `20` | Free account daily AI edit cap (runtime-tunable via `PATCH /v1/config/caps`) |
+| `DATA_DIR` | `.data` | Local state & object storage directory |
+| `APP_SECRET` | *(dev default)* | HMAC secret for signing session tokens & storage URLs |
+| `CAP_ANONYMOUS_PER_DAY` | `5` | Anonymous daily AI edit cap (midnight IST reset) |
+| `CAP_ACCOUNT_PER_DAY` | `20` | Free account daily AI edit cap (runtime-tunable via `PATCH /v1/config/caps`) |
 | `HF_API_TOKEN` | *(optional)* | Optional Hugging Face Inference token for external cutout model |
-| `REMOVE_BG_API_KEY` | *(optional)* | Optional Remove.bg API key (falls back to built-in `sharp` CV engine automatically) |
+| `HF_CUTOUT_MODEL` | `briaai/RMBG-1.4` | Hugging Face cutout model ID when `HF_API_TOKEN` is configured |
+| `REMOVEBG_API_KEY` | *(optional)* | Optional Remove.bg API key (falls back to built-in `sharp` CV engine automatically) |
+
+### Docker Compose (Production Stack)
+
+Launch both the Nginx-served frontend and Hono backend together:
+
+```bash
+cp .env.example .env
+# Set a strong APP_SECRET in .env
+docker compose up --build
+```
+
+The production app will be available on `http://localhost:8080` (configurable via `WEB_PORT`).
 
 ---
 

@@ -122,6 +122,14 @@ export function createApp(deps: AppDependencies) {
     }),
   )
 
+  // Baseline security headers (iframe-compatible for preview environments)
+  app.use('*', async (c, next) => {
+    await next()
+    c.header('X-Content-Type-Options', 'nosniff')
+    c.header('Referrer-Policy', 'strict-origin-when-cross-origin')
+    c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
+  })
+
   // Simple sliding rate limiter for /v1/* (distinct from QUOTA_EXCEEDED per D6 §16)
   app.use('/v1/*', async (c, next) => {
     const requestId = makeRequestId()
@@ -813,9 +821,20 @@ export function createApp(deps: AppDependencies) {
     })
   })
 
-  // Unhandled error boundary (D6 §16 INTERNAL)
+  // Unknown routes return D6-compliant NOT_FOUND envelope
+  app.notFound((c) => {
+    const requestId = getReqId(c)
+    return sendError(c, 404, 'NOT_FOUND', requestId)
+  })
+
+  // Unhandled error boundary (D6 §16 VALIDATION_FAILED / INTERNAL)
   app.onError((err, c) => {
     const requestId = getReqId(c)
+    if (err instanceof SyntaxError) {
+      return sendError(c, 400, 'VALIDATION_FAILED', requestId, {
+        details: { field: 'body' },
+      })
+    }
     console.error(`[EditFree API] ${requestId}`, err)
     return sendError(c, 500, 'INTERNAL', requestId, { retryable: true })
   })

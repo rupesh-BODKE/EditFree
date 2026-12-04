@@ -374,4 +374,29 @@ describe('EditFree API Contracts (D6) & AI Pipeline (D3)', () => {
     expect(delRes.status).toBe(204)
     expect(deps.storage.headObject(inputKey)).toBeNull()
   })
+
+  it('sets security headers and returns D6 envelopes for unknown routes & invalid media types', async () => {
+    const deps = createDependencies({}, true)
+    const app = createApp(deps)
+
+    const health = await app.request('/health')
+    expect(health.status).toBe(200)
+    expect(health.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(health.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin')
+
+    const missing = await app.request('/v1/does-not-exist')
+    expect(missing.status).toBe(404)
+    const missingBody = (await missing.json()) as { error: { code: string; requestId: string } }
+    expect(missingBody.error.code).toBe('NOT_FOUND')
+    expect(missingBody.error.requestId).toMatch(/^req_/)
+
+    const badMedia = await app.request('/v1/sessions/anonymous', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain', 'Content-Length': '5' },
+      body: 'hello',
+    })
+    expect(badMedia.status).toBe(415)
+    const badMediaBody = (await badMedia.json()) as { error: { code: string } }
+    expect(badMediaBody.error.code).toBe('UNSUPPORTED_MEDIA_TYPE')
+  })
 })
