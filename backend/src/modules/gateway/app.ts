@@ -12,7 +12,7 @@ import {
   type ErrorEnvelope,
   type ProjectResource,
 } from '../../types/contracts.js'
-import { HuggingFaceCutoutAdapter } from '../ai/externalAdapters.js'
+import { HuggingFaceCutoutAdapter, RemoveBgCutoutAdapter } from '../ai/externalAdapters.js'
 import { LocalCvAdapter } from '../ai/localCvAdapter.js'
 import { AiPipeline } from '../ai/pipeline.js'
 import { AuthService } from '../auth/index.js'
@@ -57,13 +57,16 @@ export function createDependencies(overrides: Partial<RuntimeConfig> = {}, inMem
     inMemory ? null : path.join(config.dataDir, 'objects'),
     config.appSecret,
   )
-  const auth = new AuthService(store, config.appSecret)
+  const auth = AuthService.fromConfig(store, config)
   const pipeline = new AiPipeline()
-  // Register external AI provider first (if env key configured), then resilient local CV fallback (D3)
+  // Register external AI providers first (if env keys configured), then resilient local CV fallback (D3)
+  pipeline.register(new RemoveBgCutoutAdapter(config.removeBgApiKey))
   pipeline.register(new HuggingFaceCutoutAdapter(config.hfApiToken, config.hfCutoutModel))
   pipeline.register(new LocalCvAdapter())
 
-  const jobs = new JobOrchestrator(store, storage, pipeline, config)
+  const jobs = new JobOrchestrator(store, storage, pipeline, config, (identity) => {
+    auth.rewardReferrerIfEligible(identity)
+  })
   const lifecycle = new LifecycleManager(store, storage, jobs)
 
   return { config, store, storage, auth, pipeline, jobs, lifecycle }
@@ -230,9 +233,14 @@ export function createApp(deps: AppDependencies) {
 
   // --- D6 §10: Identity & Sessions ---
 
-  app.post('/v1/sessions/anonymous', (c) => {
+  app.post('/v1/sessions/anonymous', async (c) => {
     const requestId = getReqId(c)
-    const minted = deps.auth.mintAnonymous()
+    const body = await c.req.json().catch(() => null)
+    const referredBy =
+      body && typeof body === 'object' && typeof (body as Record<string, unknown>).referredBy === 'string'
+        ? ((body as Record<string, unknown>).referredBy as string).trim()
+        : undefined
+    const minted = deps.auth.mintAnonymous(referredBy)
     return c.json(
       {
         requestId,
@@ -260,6 +268,7 @@ export function createApp(deps: AppDependencies) {
         ? body.password
         : ''
     const mode = body.mode === 'signup' || body.mode === 'signin' ? body.mode : 'auto'
+    const referredByCode = typeof body.referredBy === 'string' ? body.referredBy.trim() : undefined
 
     const fields: Array<{ path: string; rule: string }> = []
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -278,6 +287,7 @@ export function createApp(deps: AppDependencies) {
       password,
       mode,
       presentingIdentity,
+      referredByCode,
     })
 
     if (!result.ok) {
@@ -818,6 +828,92 @@ export function createApp(deps: AppDependencies) {
         avgDurationMs,
         auditEntries: deps.store.listAudit(10).length,
       },
+    })
+  })
+
+  // --- Phase 2 Growth: Personal Referral Stats ---
+
+  app.get('/v1/referrals/stats', (c) => {
+    const authRes = requireIdentity(c)
+    if (!authRes.ok) return authRes.response
+    const requestId = getReqId(c)
+    return c.json({
+      requestId,
+      referral: deps.auth.getReferralStats(authRes.identity),
+      quota: deps.auth.buildQuota(authRes.identity),
+    })
+  })
+
+  // --- Phase 2 Ops: Executive Cost, Growth & Reliability Dashboard ---
+
+  app.get('/v1/ops/dashboard', (c) => {
+    const requestId = getReqId(c)
+    if (deps.config.opsAdminKey) {
+      const provided = c.req.header('x-ops-key')
+      if (!provided || provided !== deps.config.opsAdminKey) {
+        return sendError(c, 401, 'AUTH_INVALID', requestId)
+      }
+    }
+
+    const identities = deps.store.listAllIdentities()
+    const anonymousCount = identities.filter((i) => i.kind === 'anonymous').length
+    const accountCount = identities.filter((i) => i.kind === 'account').length
+    const costs = deps.store.listCosts(1000)
+    const jobs = deps.store.listAllJobs()
+    const referrals = deps.store.listAllReferrals()
+    const projects = deps.store.listAllProjects()
+
+    const durations = costs
+      .filter((e) => e.outcome === 'SUCCEEDED')
+      .map((e) => e.durationMs)
+      .sort((a, b) => a - b)
+    const percentile = (p: number) =>
+      durations.length > 0 ? durations[Math.min(durations.length - 1, Math.floor(durations.length * p))] : 0
+
+    const byOperation: Record<string, number> = {}
+    const byProvider: Record<string, number> = {}
+    let totalCostUsd = 0
+    for (const entry of costs) {
+      byOperation[entry.operation] = (byOperation[entry.operation] ?? 0) + 1
+      byProvider[entry.provider] = (byProvider[entry.provider] ?? 0) + 1
+      totalCostUsd += entry.estimatedCostUsd
+    }
+
+    const succeededCount = costs.filter((e) => e.outcome === 'SUCCEEDED').length
+    const cache = deps.jobs.getCacheStats()
+
+    return c.json({
+      requestId,
+      timestamp: new Date().toISOString(),
+      users: {
+        totalIdentities: identities.length,
+        anonymousCount,
+        accountCount,
+        accountConversionRate:
+          identities.length > 0 ? Number((accountCount / identities.length).toFixed(4)) : 0,
+        savedProjects: projects.length,
+      },
+      ai: {
+        totalJobs: jobs.length,
+        recordedRuns: costs.length,
+        successRate: costs.length > 0 ? Number((succeededCount / costs.length).toFixed(4)) : 1,
+        totalCostUsd: Number(totalCostUsd.toFixed(6)),
+        costPerEditUsd: costs.length > 0 ? Number((totalCostUsd / costs.length).toFixed(6)) : 0,
+        latencyMs: { p50: percentile(0.5), p95: percentile(0.95) },
+        byOperation,
+        byProvider,
+        cache,
+        configuredProviders: deps.pipeline.listConfiguredProviders(),
+      },
+      growth: {
+        referralConversions: referrals.length,
+        viralKProxy:
+          identities.length > 0 ? Number((referrals.length / identities.length).toFixed(4)) : 0,
+      },
+      privacy: {
+        auditEntries: deps.store.listAudit(500).length,
+      },
+      caps: deps.store.getCapConfig(),
     })
   })
 

@@ -5,10 +5,21 @@ import type {
   CropRect,
   EditDocument,
   EngineOperation,
+  TextOverlay,
 } from '../../engine/index.ts'
 import type { RoutedFailure } from '../../services/failureRouter.ts'
 
-export type ActiveTool = 'cutout' | 'erase' | 'enhance' | 'crop' | 'adjust'
+export type ActiveTool = 'cutout' | 'erase' | 'enhance' | 'crop' | 'adjust' | 'text'
+
+const LOOK_PRESETS: Array<{ id: string; label: string; patch: Adjustments }> = [
+  { id: 'natural', label: 'Natural', patch: { brightness: 0, contrast: 0, saturation: 0 } },
+  { id: 'vivid', label: 'Vivid', patch: { brightness: 6, contrast: 18, saturation: 28 } },
+  { id: 'crisp', label: 'Crisp Pop', patch: { brightness: 4, contrast: 28, saturation: 12 } },
+  { id: 'warm', label: 'Warm Glow', patch: { brightness: 10, contrast: 8, saturation: 18 } },
+  { id: 'bw', label: 'Studio B&W', patch: { brightness: 4, contrast: 24, saturation: -100 } },
+]
+
+const TEXT_COLORS = ['#FFFFFF', '#FACC15', '#0F172A', '#EF4444', '#38BDF8', '#4ADE80']
 
 interface InspectorPanelProps {
   activeTool: ActiveTool
@@ -481,6 +492,34 @@ export function InspectorPanel({
           </div>
 
           <div class="panel-section">
+            <span class="section-label">1-Tap Look Presets</span>
+            <div class="chip-grid" role="group" aria-label="Look presets">
+              {LOOK_PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  class="chip"
+                  aria-pressed={
+                    activeAdj.brightness === p.patch.brightness &&
+                    activeAdj.contrast === p.patch.contrast &&
+                    activeAdj.saturation === p.patch.saturation
+                  }
+                  onClick={() => {
+                    onPreviewAdjustments(null)
+                    onCommitOp({
+                      type: 'setAdjustments',
+                      nodeId: node.id,
+                      patch: p.patch,
+                    })
+                  }}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div class="panel-section">
             {(
               [
                 ['brightness', 'Brightness'],
@@ -529,6 +568,144 @@ export function InspectorPanel({
               Reset Adjustments
             </button>
           </div>
+        </>
+      )}
+
+      {activeTool === 'text' && (
+        <>
+          <div class="inspector-header">
+            <h2>Thumbnail & Poster Text</h2>
+            <p>Add bold, readable headlines for YouTube, Reels, or product promos — instant & free.</p>
+          </div>
+
+          {(() => {
+            const currentText: TextOverlay = doc.textOverlay ?? {
+              text: '',
+              position: 'bottom',
+              color: '#FFFFFF',
+              strokeColor: '#0F172A',
+              size: 'lg',
+              uppercase: true,
+            }
+            const updateOverlay = (patch: Partial<TextOverlay>) => {
+              const next: TextOverlay = { ...currentText, ...patch }
+              onCommitOp({
+                type: 'setTextOverlay',
+                overlay: next.text.trim().length > 0 ? next : null,
+              })
+            }
+
+            return (
+              <>
+                <div class="panel-section">
+                  <div class="field-row">
+                    <label htmlFor="overlay-text">Headline</label>
+                    <input
+                      id="overlay-text"
+                      type="text"
+                      class="text-input"
+                      placeholder="e.g. 50% OFF TODAY"
+                      maxLength={80}
+                      value={currentText.text}
+                      onInput={(e) =>
+                        updateOverlay({ text: (e.currentTarget as HTMLInputElement).value })
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div class="panel-section">
+                  <span class="section-label">Position</span>
+                  <div class="chip-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+                    {(['top', 'center', 'bottom'] as const).map((pos) => (
+                      <button
+                        key={pos}
+                        type="button"
+                        class="chip"
+                        aria-pressed={currentText.position === pos}
+                        onClick={() => updateOverlay({ position: pos })}
+                      >
+                        {pos[0].toUpperCase() + pos.slice(1)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div class="panel-section">
+                  <span class="section-label">Size & Style</span>
+                  <div class="chip-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+                    {(
+                      [
+                        ['sm', 'Small'],
+                        ['md', 'Medium'],
+                        ['lg', 'Bold XL'],
+                      ] as const
+                    ).map(([sz, label]) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        class="chip"
+                        aria-pressed={currentText.size === sz}
+                        onClick={() => updateOverlay({ size: sz })}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div class="chip-grid">
+                    <button
+                      type="button"
+                      class="chip"
+                      aria-pressed={Boolean(currentText.strokeColor)}
+                      onClick={() =>
+                        updateOverlay({
+                          strokeColor: currentText.strokeColor ? null : '#0F172A',
+                        })
+                      }
+                    >
+                      Outline Stroke
+                    </button>
+                    <button
+                      type="button"
+                      class="chip"
+                      aria-pressed={currentText.uppercase}
+                      onClick={() => updateOverlay({ uppercase: !currentText.uppercase })}
+                    >
+                      ALL CAPS
+                    </button>
+                  </div>
+                </div>
+
+                <div class="panel-section">
+                  <span class="section-label">Text Color</span>
+                  <div class="swatch-grid" style={{ gridTemplateColumns: 'repeat(6, 1fr)' }}>
+                    {TEXT_COLORS.map((hex) => (
+                      <button
+                        key={hex}
+                        type="button"
+                        class="swatch"
+                        style={{ background: hex }}
+                        aria-label={`Text color ${hex}`}
+                        aria-pressed={currentText.color === hex}
+                        onClick={() => updateOverlay({ color: hex })}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                {doc.textOverlay && (
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-sm btn-full"
+                    onClick={() => onCommitOp({ type: 'setTextOverlay', overlay: null })}
+                  >
+                    Remove Text Overlay
+                  </button>
+                )}
+              </>
+            )
+          })()}
         </>
       )}
     </aside>

@@ -5,8 +5,13 @@ import {
   type ExportFormat,
   type ExportPreset,
 } from '../../processing/export/index.ts'
-import type { ProjectResource, QuotaResource, SessionResource } from '../../services/api/types.ts'
-import { IconClose, IconShare, IconTrash } from '../shared/Icons.tsx'
+import type {
+  ProjectResource,
+  QuotaResource,
+  ReferralStatsResource,
+  SessionResource,
+} from '../../services/api/types.ts'
+import { IconClose, IconCopy, IconShare, IconTrash } from '../shared/Icons.tsx'
 
 interface ModalShellProps {
   title: string
@@ -55,12 +60,14 @@ export function ExportDialog({
   exporting,
   onClose,
   onExport,
+  onCopyToClipboard,
 }: {
   canvasWidth: number
   canvasHeight: number
   exporting: boolean
   onClose: () => void
   onExport: (preset: ExportPreset, format: ExportFormat, quality: number) => void
+  onCopyToClipboard: (preset: ExportPreset) => void
 }) {
   const [preset, setPreset] = useState<ExportPreset>(EXPORT_PRESETS[0])
   const [format, setFormat] = useState<ExportFormat>('image/png')
@@ -78,6 +85,16 @@ export function ExportDialog({
         <>
           <button type="button" class="btn btn-secondary" onClick={onClose}>
             Cancel
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary"
+            disabled={exporting}
+            onClick={() => onCopyToClipboard(preset)}
+            title="Copy full-res PNG directly to clipboard"
+          >
+            <IconCopy size={15} />
+            Copy PNG
           </button>
           <button
             type="button"
@@ -159,15 +176,22 @@ export function ExportDialog({
 
 export function ShareDialog({
   filename,
+  referralCode,
+  referralStats,
   onClose,
   onCopyReferral,
 }: {
   filename: string
+  referralCode?: string
+  referralStats?: ReferralStatsResource | null
   onClose: () => void
   onCopyReferral: (url: string) => void
 }) {
   const [copied, setCopied] = useState(false)
-  const referralUrl = `${window.location.origin}/?ref=creator-share`
+  const code = referralStats?.referralCode ?? referralCode ?? 'EDITFREE'
+  const referralUrl = `${window.location.origin}/?ref=${code}`
+  const referrerReward = referralStats?.referrerReward ?? 3
+  const inviteeReward = referralStats?.inviteeReward ?? 2
 
   const handleCopy = () => {
     void navigator.clipboard?.writeText(referralUrl)
@@ -185,19 +209,45 @@ export function ShareDialog({
         </button>
       }
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
         <p style={{ margin: 0 }}>
-          Downloaded <strong>{filename}</strong>. Made something cool? Help keep EditFree fast,
-          free, and watermark-free by sharing it with another creator.
+          Downloaded <strong>{filename}</strong>. Share your invite link with another creator: they
+          get <strong>+{inviteeReward} bonus AI edits</strong> right away, and you unlock{' '}
+          <strong>+{referrerReward} bonus AI edits</strong> when they make their first edit!
         </p>
 
         <div style={{ display: 'flex', gap: '8px' }}>
-          <input class="text-input" style={{ flex: 1 }} readOnly value={referralUrl} aria-label="Referral link" />
+          <input class="text-input" style={{ flex: 1 }} readOnly value={referralUrl} aria-label="Personal referral link" />
           <button type="button" class="btn btn-secondary" onClick={handleCopy}>
             <IconShare size={15} />
             {copied ? 'Copied!' : 'Copy Link'}
           </button>
         </div>
+
+        {referralStats && (
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              padding: '8px 12px',
+              borderRadius: 'var(--radius-sm)',
+              background: 'var(--surface-base)',
+              border: '1px solid var(--border-subtle)',
+              fontSize: '12.5px',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <span>
+              Friends joined: <strong class="tabular">{referralStats.convertedCount}</strong>
+            </span>
+            <span>
+              Bonus edits today:{' '}
+              <strong class="tabular">
+                +{referralStats.bonusEditsToday}/{referralStats.maxDailyBonus}
+              </strong>
+            </span>
+          </div>
+        )}
       </div>
     </ModalShell>
   )
@@ -479,7 +529,8 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
     ['AI Erase Tool', '2'],
     ['AI Enhance Tool', '3'],
     ['Crop & Rotate Tool', '4'],
-    ['Adjust Tool', '5'],
+    ['Adjust & Presets Tool', '5'],
+    ['Thumbnail Text Tool', '6'],
     ['Close Dialog / Cancel', 'Esc'],
     ['Show Shortcuts', '?'],
   ]

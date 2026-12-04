@@ -399,4 +399,138 @@ describe('EditFree API Contracts (D6) & AI Pipeline (D3)', () => {
     const badMediaBody = (await badMedia.json()) as { error: { code: string } }
     expect(badMediaBody.error.code).toBe('UNSUPPORTED_MEDIA_TYPE')
   })
+
+  it('tracks referral attribution, awards bounded bonus quota, hits AI result cache, and serves protected ops dashboard', async () => {
+    const deps = createDependencies({ opsAdminKey: 'secret-ops-key' }, true)
+    const app = createApp(deps)
+
+    // 1. Referrer starts anonymous session and receives a referralCode
+    const referrerRes = await app.request('/v1/sessions/anonymous', { method: 'POST' })
+    expect(referrerRes.status).toBe(201)
+    const referrerData = (await referrerRes.json()) as {
+      token: string
+      session: { referralCode: string }
+      quota: { capPerDay: number }
+    }
+    expect(referrerData.session.referralCode).toMatch(/^EF[0-9A-F]{6}$/)
+    expect(referrerData.quota.capPerDay).toBe(5)
+
+    // 2. Friend lands via ?ref=CODE -> receives +2 welcome bonus immediately (cap = 7)
+    const inviteeRes = await app.request('/v1/sessions/anonymous', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ referredBy: referrerData.session.referralCode }),
+    })
+    expect(inviteeRes.status).toBe(201)
+    const inviteeData = (await inviteeRes.json()) as {
+      token: string
+      quota: { capPerDay: number; bonusEditsToday: number }
+    }
+    expect(inviteeData.quota.capPerDay).toBe(7)
+    expect(inviteeData.quota.bonusEditsToday).toBe(2)
+
+    // 3. Friend uploads an image and completes their first AI cutout -> unlocks +3 bonus for referrer
+    const pngBytes = await makeSamplePng()
+    const slotRes = await app.request('/v1/uploads', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${inviteeData.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ contentType: 'image/png', contentBytes: pngBytes.byteLength }),
+    })
+    expect(slotRes.status).toBe(201)
+    const upload = (await slotRes.json()) as { uploadKey: string; putUrl: string }
+    const putRes = await app.request(upload.putUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'image/png' },
+      body: new Uint8Array(pngBytes),
+    })
+    expect(putRes.status).toBe(200)
+
+    const job1Res = await app.request('/v1/jobs', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${inviteeData.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        operation: 'removeBackground',
+        inputKey: upload.uploadKey,
+        params: { output: 'cutout' },
+        idempotencyKey: 'ref-job-0001',
+      }),
+    })
+    expect(job1Res.status).toBe(202)
+    const { job: j1 } = (await job1Res.json()) as { job: { jobId: string } }
+    const done1 = await waitForJobTerminal(app, inviteeData.token, j1.jobId)
+    expect(done1.job.state).toBe('SUCCEEDED')
+
+    // Verify referrer received +3 bonus edits and referral stats reflect 1 conversion
+    const refStatsRes = await app.request('/v1/referrals/stats', {
+      headers: { Authorization: `Bearer ${referrerData.token}` },
+    })
+    expect(refStatsRes.status).toBe(200)
+    const refStats = (await refStatsRes.json()) as {
+      referral: { convertedCount: number; bonusEditsToday: number }
+      quota: { capPerDay: number; bonusEditsToday: number }
+    }
+    expect(refStats.referral.convertedCount).toBe(1)
+    expect(refStats.referral.bonusEditsToday).toBe(3)
+    expect(refStats.quota.capPerDay).toBe(8)
+
+    // 4. Second identical cutout with a DIFFERENT idempotencyKey hits SHA-256 content cache ($0)
+    //    AND does not double-reward the referrer
+    const job2Res = await app.request('/v1/jobs', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${inviteeData.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        operation: 'removeBackground',
+        inputKey: upload.uploadKey,
+        params: { output: 'cutout' },
+        idempotencyKey: 'ref-job-0002',
+      }),
+    })
+    expect(job2Res.status).toBe(202)
+    const { job: j2 } = (await job2Res.json()) as { job: { jobId: string } }
+    const done2 = await waitForJobTerminal(app, inviteeData.token, j2.jobId)
+    expect(done2.job.state).toBe('SUCCEEDED')
+
+    // Anti-abuse check: referrer still has exactly 1 conversion & 3 bonus edits
+    const refStats2 = (await (
+      await app.request('/v1/referrals/stats', {
+        headers: { Authorization: `Bearer ${referrerData.token}` },
+      })
+    ).json()) as { referral: { convertedCount: number; bonusEditsToday: number } }
+    expect(refStats2.referral.convertedCount).toBe(1)
+    expect(refStats2.referral.bonusEditsToday).toBe(3)
+
+    // 5. Protected Ops Dashboard requires x-ops-key when OPS_ADMIN_KEY is configured
+    const unauthOps = await app.request('/v1/ops/dashboard')
+    expect(unauthOps.status).toBe(401)
+
+    const opsRes = await app.request('/v1/ops/dashboard', {
+      headers: { 'x-ops-key': 'secret-ops-key' },
+    })
+    expect(opsRes.status).toBe(200)
+    const ops = (await opsRes.json()) as {
+      users: { totalIdentities: number }
+      ai: {
+        totalJobs: number
+        cache: { hits: number; misses: number; hitRate: number }
+        byProvider: Record<string, number>
+      }
+      growth: { referralConversions: number }
+    }
+    expect(ops.users.totalIdentities).toBe(2)
+    expect(ops.ai.totalJobs).toBe(2)
+    expect(ops.ai.cache.misses).toBe(1)
+    expect(ops.ai.cache.hits).toBe(1)
+    expect(ops.ai.cache.hitRate).toBe(0.5)
+    expect(ops.ai.byProvider['editfree-cache']).toBe(1)
+    expect(ops.growth.referralConversions).toBe(1)
+  })
 })

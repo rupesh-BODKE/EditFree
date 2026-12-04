@@ -60,6 +60,15 @@ export interface PendingCloudOp {
   startedAt: string
 }
 
+export interface TextOverlay {
+  text: string
+  position: 'top' | 'center' | 'bottom'
+  color: string
+  strokeColor: string | null
+  size: 'sm' | 'md' | 'lg'
+  uppercase: boolean
+}
+
 export interface EditDocument {
   version: 1
   name: string
@@ -69,6 +78,7 @@ export interface EditDocument {
     background: CanvasBackground
   }
   nodes: DocumentNode[]
+  textOverlay?: TextOverlay | null
   refs: Record<string, ObjectRef>
   pending: Record<string, PendingCloudOp>
 }
@@ -80,6 +90,7 @@ export type EngineOperation =
   | { type: 'crop'; nodeId: string; crop: CropRect | null }
   | { type: 'resizeCanvas'; width: number; height: number }
   | { type: 'setBackground'; background: CanvasBackground }
+  | { type: 'setTextOverlay'; overlay: TextOverlay | null }
   | { type: 'applyCutout'; nodeId: string; resultRef: ObjectRef; isMask?: boolean }
   | { type: 'applyErase'; nodeId: string; resultRef: ObjectRef }
   | { type: 'applyEnhance'; nodeId: string; resultRef: ObjectRef }
