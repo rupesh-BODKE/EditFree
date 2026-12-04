@@ -1,0 +1,34 @@
+{
+  "name": "EditFree — Fast AI Photo Editor",
+  "short_name": "EditFree",
+  "description": "Instant AI background removal, object eraser, auto-enhance, thumbnail text, and platform export presets. Zero watermark.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7f8fa",
+  "theme_color": "#4f46e5",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Remove Background",
+      "short_name": "Cutout",
+      "url": "/background-remover"
+    },
+    {
+      "name": "YouTube Thumbnail",
+      "short_name": "Thumbnail",
+      "url": "/youtube-thumbnail-maker"
+    },
+    {
+      "name": "Erase Object",
+      "short_name": "Erase",
+      "url": "/object-eraser"
+    }
+  ]
+}
