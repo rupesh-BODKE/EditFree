@@ -1,0 +1,74 @@
+name: EditFree CI
+
+on:
+  push:
+    branches: [main, 'arena/**']
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Typecheck, Test, Build & Bundle Budget
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Backend typecheck
+        working-directory: backend
+        run: npm run typecheck
+
+      - name: Frontend typecheck
+        working-directory: frontend
+        run: npm run typecheck
+
+      - name: Backend unit & API contract tests
+        working-directory: backend
+        run: npm test
+
+      - name: Frontend engine & client tests
+        working-directory: frontend
+        run: npm test
+
+      - name: Build backend & frontend
+        run: npm run build
+
+      - name: Enforce D5 client critical-path bundle budget (<= 200 KB gzip)
+        run: |
+          node -e '
+            const fs = require("fs");
+            const zlib = require("zlib");
+            const path = require("path");
+            const assetsDir = path.join("frontend", "dist", "assets");
+            const files = fs.readdirSync(assetsDir).filter(f => /\.(js|css)$/.test(f));
+            let totalGzip = 0;
+            for (const f of files) {
+              const gz = zlib.gzipSync(fs.readFileSync(path.join(assetsDir, f))).length;
+              totalGzip += gz;
+              console.log(`  ${f}: ${(gz / 1024).toFixed(2)} KB gzip`);
+            }
+            console.log(`Total JS+CSS gzip: ${(totalGzip / 1024).toFixed(2)} KB (budget: 200 KB)`);
+            if (totalGzip > 200 * 1024) {
+              console.error("FAIL: Exceeded D5 200 KB gzip bundle budget!");
+              process.exit(1);
+            }
+          '

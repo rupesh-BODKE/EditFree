@@ -4,15 +4,19 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
     "start": "node dist/index.js"
   },
   "dependencies": {
-    "@hono/node-server": "^2.0.12",
-    "hono": "^4.12.32"
+    "@hono/node-server": "^2.1.11",
+    "hono": "^4.13.23",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@types/node": "^26.1.1",
     "tsx": "^4.23.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   }
 }

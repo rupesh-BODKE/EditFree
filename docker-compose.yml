@@ -1,0 +1,32 @@
+services:
+  backend:
+    build:
+      context: ./backend
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      HOST: 0.0.0.0
+      DATA_DIR: /data
+      APP_SECRET: ${APP_SECRET:-change-me-to-a-long-random-secret-in-production}
+      CAP_ANONYMOUS_PER_DAY: ${CAP_ANONYMOUS_PER_DAY:-5}
+      CAP_ACCOUNT_PER_DAY: ${CAP_ACCOUNT_PER_DAY:-20}
+      HF_API_TOKEN: ${HF_API_TOKEN:-}
+      HF_CUTOUT_MODEL: ${HF_CUTOUT_MODEL:-briaai/RMBG-1.4}
+      REMOVEBG_API_KEY: ${REMOVEBG_API_KEY:-}
+    volumes:
+      - editfree_data:/data
+    expose:
+      - "3000"
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+    depends_on:
+      - backend
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    restart: unless-stopped
+
+volumes:
+  editfree_data:
