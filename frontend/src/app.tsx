@@ -140,6 +140,7 @@ export function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const maskCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const pendingRefCodeRef = useRef<string | undefined>(undefined)
+  const bootstrapPromiseRef = useRef<Promise<void> | null>(null)
   const blobCacheRef = useRef<Map<string, { blob: Blob; contentType: 'image/png' | 'image/jpeg' | 'image/webp' }>>(
     new Map(),
   )
@@ -153,42 +154,65 @@ export function App() {
     }, 3800)
   }, [])
 
-  // Bootstrap anonymous or existing session on mount (D6 §10 + Phase 2 ?ref=CODE attribution)
-  const bootstrapSession = useCallback(async () => {
-    const params = new URLSearchParams(window.location.search)
-    const refParam = params.get('ref')?.trim()
-    if (refParam && /^EF[0-9A-Za-z]{4,12}$/i.test(refParam)) {
-      pendingRefCodeRef.current = refParam.toUpperCase()
-      // Clean ?ref= from address bar without reload
-      params.delete('ref')
-      const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}${window.location.hash}`
-      window.history.replaceState({}, '', cleanUrl)
-    }
-
-    const savedToken = loadStoredToken()
-    if (savedToken) {
-      apiClient.setToken(savedToken)
-      const current = await apiClient.getCurrentSession()
-      if (current.ok) {
-        setSession(current.data.session)
-        setQuota(current.data.quota)
+  // Bootstrap anonymous or existing session on mount (single-flight + silent force-mint recovery)
+  const bootstrapSession = useCallback(
+    async (forceMint = false) => {
+      if (bootstrapPromiseRef.current && !forceMint) {
+        await bootstrapPromiseRef.current
         return
       }
-    }
-    const minted = await apiClient.mintAnonymous(pendingRefCodeRef.current)
-    if (minted.ok) {
-      apiClient.setToken(minted.data.token)
-      saveStoredToken(minted.data.token)
-      setSession(minted.data.session)
-      setQuota(minted.data.quota)
-      if ((minted.data.quota.bonusEditsToday ?? 0) > 0) {
-        pushToast(
-          `Welcome! Invite bonus unlocked: +${minted.data.quota.bonusEditsToday} extra AI edits today.`,
-          'success',
-        )
+
+      const task = (async () => {
+        const params = new URLSearchParams(window.location.search)
+        const refParam = params.get('ref')?.trim()
+        if (refParam && /^EF[0-9A-Za-z]{4,12}$/i.test(refParam)) {
+          pendingRefCodeRef.current = refParam.toUpperCase()
+          params.delete('ref')
+          const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}${window.location.hash}`
+          window.history.replaceState({}, '', cleanUrl)
+        }
+
+        if (!forceMint) {
+          const savedToken = loadStoredToken()
+          if (savedToken) {
+            apiClient.setToken(savedToken)
+            const current = await apiClient.getCurrentSession()
+            if (current.ok) {
+              setSession(current.data.session)
+              setQuota(current.data.quota)
+              return
+            }
+          }
+        }
+
+        apiClient.setToken(null)
+        saveStoredToken(null)
+        const minted = await apiClient.mintAnonymous(pendingRefCodeRef.current)
+        if (minted.ok) {
+          apiClient.setToken(minted.data.token)
+          saveStoredToken(minted.data.token)
+          setSession(minted.data.session)
+          setQuota(minted.data.quota)
+          if ((minted.data.quota.bonusEditsToday ?? 0) > 0) {
+            pushToast(
+              `Welcome! Invite bonus unlocked: +${minted.data.quota.bonusEditsToday} extra AI edits today.`,
+              'success',
+            )
+          }
+        }
+      })()
+
+      bootstrapPromiseRef.current = task
+      try {
+        await task
+      } finally {
+        if (bootstrapPromiseRef.current === task) {
+          bootstrapPromiseRef.current = null
+        }
       }
-    }
-  }, [pushToast])
+    },
+    [pushToast],
+  )
 
   useEffect(() => {
     void bootstrapSession()
@@ -235,17 +259,22 @@ export function App() {
       contentType: 'image/png' | 'image/jpeg' | 'image/webp',
       trackProgress: boolean,
     ): Promise<string | null> => {
-      if (!apiClient.getToken()) {
-        await bootstrapSession()
+      if (bootstrapPromiseRef.current || !apiClient.getToken()) {
+        await bootstrapSession(false)
       }
-      const slot = await apiClient.requestUploadSlot({
+      let slot = await apiClient.requestUploadSlot({
         contentType,
         contentBytes: blob.size,
       })
+      // If stored token expired or server restarted, silently re-mint & retry once
+      if (!slot.ok && (slot.error.code === 'AUTH_REQUIRED' || slot.error.code === 'AUTH_INVALID')) {
+        await bootstrapSession(true)
+        slot = await apiClient.requestUploadSlot({
+          contentType,
+          contentBytes: blob.size,
+        })
+      }
       if (!slot.ok) {
-        if (slot.error.code === 'AUTH_REQUIRED' || slot.error.code === 'AUTH_INVALID') {
-          await bootstrapSession()
-        }
         const routed = routeApiFailure(slot.error)
         setInlineFailure(routed)
         return null
@@ -1009,7 +1038,7 @@ export function App() {
             title={doc ? 'Open another photo' : 'EditFree'}
           >
             <span class="brand-mark" aria-hidden="true">E</span>
-            <span>EditFree</span>
+            <span class={doc ? 'hide-sm' : undefined}>EditFree</span>
             <span class="brand-tag hide-sm">AI Studio</span>
           </button>
 
@@ -1324,7 +1353,7 @@ export function App() {
           {/* Bottom Action Bar — One Primary Action Home (D8 P2) */}
           <footer class="actionbar">
             <div class="actionbar-meta">
-              <strong style={{ color: 'var(--text-primary)' }}>{doc.name}</strong>
+              <strong class="actionbar-filename">{doc.name}</strong>
               <span class="tabular hide-sm">
                 {doc.canvas.width} × {doc.canvas.height} px
               </span>
@@ -1344,7 +1373,7 @@ export function App() {
 
               <button
                 type="button"
-                class="btn btn-secondary btn-sm"
+                class="btn btn-secondary btn-sm hide-xs"
                 onClick={() => void handleSaveProject()}
               >
                 {t.saveHistory}
@@ -1352,7 +1381,7 @@ export function App() {
 
               <button
                 type="button"
-                class="btn btn-primary"
+                class="btn btn-primary btn-sm"
                 onClick={() => setOpenDialog('export')}
               >
                 <IconExport size={16} />
